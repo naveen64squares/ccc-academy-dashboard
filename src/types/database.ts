@@ -8,7 +8,7 @@ export type ClassType =
 
 export type StudentStatus = 'active' | 'paused' | 'trial' | 'inactive' | 'graduated';
 
-export type CurrencyCode = 'INR' | 'USD' | 'GBP' | 'SGD' | 'AED';
+export type CurrencyCode = 'INR' | 'USD' | 'GBP' | 'EUR' | 'SGD' | 'AED';
 
 export type RateType = 'hourly' | 'monthly';
 
@@ -144,7 +144,9 @@ export interface Payment {
   currency: CurrencyCode;
   inr_equivalent: number;
   classes_credited: number;
+  cycle_extended_until?: string | null;
   payment_mode: PaymentMode;
+  gateway_ref?: string | null;
   status: PaymentStatus;
   receipt_ref: string;
   paid_at: string | null;

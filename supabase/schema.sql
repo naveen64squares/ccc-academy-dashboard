@@ -33,7 +33,7 @@ do $$ begin
 exception when duplicate_object then null; end $$;
 
 do $$ begin
-  create type public.currency_code as enum ('INR', 'USD', 'GBP', 'SGD', 'AED');
+  create type public.currency_code as enum ('INR', 'USD', 'GBP', 'EUR', 'SGD', 'AED');
 exception when duplicate_object then null; end $$;
 
 do $$ begin
@@ -188,7 +188,9 @@ create table if not exists public.payments (
   currency public.currency_code not null default 'INR',
   inr_equivalent numeric(12, 2) not null check (inr_equivalent >= 0),
   classes_credited numeric(6, 2) not null default 0 check (classes_credited >= 0),
+  cycle_extended_until date,
   payment_mode public.payment_mode not null,
+  gateway_ref text,
   status public.payment_status not null default 'paid',
   receipt_ref text unique not null,
   paid_at timestamptz,

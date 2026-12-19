@@ -14,15 +14,19 @@ export const CURRENCY_TO_INR: Record<CurrencyCode, number> = {
   INR: 1,
   USD: 84,
   GBP: 107,
+  EUR: 91,
   SGD: 63,
   AED: 23,
 };
+
+export const SUPPORTED_CURRENCIES: CurrencyCode[] = ['INR', 'USD', 'GBP', 'EUR', 'AED', 'SGD'];
 
 export function formatCurrency(amount: number, currency: CurrencyCode = 'INR'): string {
   const locales: Record<CurrencyCode, string> = {
     INR: 'en-IN',
     USD: 'en-US',
     GBP: 'en-GB',
+    EUR: 'de-DE',
     SGD: 'en-SG',
     AED: 'en-AE',
   };

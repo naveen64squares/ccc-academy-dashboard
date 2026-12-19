@@ -50,7 +50,12 @@ interface AcademyDataContextValue {
   addBatch: (batch: Omit<Batch, 'id' | 'enrolled_count'>) => void;
   logAttendance: (entry: Omit<AttendanceLog, 'id' | 'created_at'>) => void;
   logBulkAttendance: (entries: Array<Omit<AttendanceLog, 'id' | 'created_at'>>) => void;
-  recordPayment: (payment: Omit<Payment, 'id' | 'created_at' | 'inr_equivalent' | 'receipt_ref'>) => void;
+  recordPayment: (
+    payment: Omit<Payment, 'id' | 'created_at' | 'inr_equivalent' | 'receipt_ref'> & {
+      inr_equivalent?: number;
+    },
+  ) => void;
+  markPaymentPaid: (id: string) => void;
   submitHomework: (hw: Omit<HomeworkSubmission, 'id' | 'submitted_at' | 'status'>) => void;
   reviewHomework: (id: string, status: HomeworkStatus, feedback: string) => void;
   addLead: (lead: Omit<Lead, 'id' | 'created_at'>) => void;
@@ -175,9 +180,15 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
   };
 
   const recordPayment = (
-    payment: Omit<Payment, 'id' | 'created_at' | 'inr_equivalent' | 'receipt_ref'>,
+    payment: Omit<Payment, 'id' | 'created_at' | 'inr_equivalent' | 'receipt_ref'> & {
+      inr_equivalent?: number;
+    },
   ) => {
-    const inr_equivalent = Math.round(payment.amount * (CURRENCY_TO_INR[payment.currency] ?? 1));
+    const autoInr = Math.round(payment.amount * (CURRENCY_TO_INR[payment.currency] ?? 1));
+    const inr_equivalent =
+      typeof payment.inr_equivalent === 'number' && Number.isFinite(payment.inr_equivalent)
+        ? Math.round(payment.inr_equivalent)
+        : autoInr;
     const receiptPrefix = payment.status === 'paid' ? 'CCC-RCP-2026-' : 'CCC-INV-2026-';
     const receipt_ref = `${receiptPrefix}${String(445 + payments.length)}`;
     const created: Payment = {
@@ -194,6 +205,34 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         prev.map((s) =>
           s.id === payment.student_id
             ? { ...s, balance_classes: s.balance_classes + payment.classes_credited }
+            : s,
+        ),
+      );
+    }
+  };
+
+  const markPaymentPaid = (id: string) => {
+    const target = payments.find((p) => p.id === id);
+    if (!target || target.status === 'paid') return;
+
+    setPayments((prev) =>
+      prev.map((p) =>
+        p.id === id
+          ? {
+              ...p,
+              status: 'paid',
+              paid_at: new Date().toISOString(),
+              receipt_ref: p.receipt_ref.replace('CCC-INV-', 'CCC-RCP-'),
+            }
+          : p,
+      ),
+    );
+
+    if (target.classes_credited > 0) {
+      setStudents((prev) =>
+        prev.map((s) =>
+          s.id === target.student_id
+            ? { ...s, balance_classes: s.balance_classes + target.classes_credited }
             : s,
         ),
       );
@@ -253,6 +292,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         logAttendance,
         logBulkAttendance,
         recordPayment,
+        markPaymentPaid,
         submitHomework,
         reviewHomework,
         addLead,
