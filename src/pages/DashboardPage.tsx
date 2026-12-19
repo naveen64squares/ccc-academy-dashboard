@@ -434,11 +434,12 @@ export function DashboardPage() {
   const warningRenewals = renewalsNeeded.filter((s) => s.balance_classes > 0);
   const activeLeads = leads.filter((l) => !['enrolled', 'lost'].includes(l.stage));
   const leadStageChart = [
-    { stage: 'New', count: leads.filter((l) => l.stage === 'new').length },
-    { stage: 'Contacted', count: leads.filter((l) => l.stage === 'contacted').length },
-    { stage: 'Trial Set', count: leads.filter((l) => l.stage === 'trial_scheduled').length },
-    { stage: 'Trial Done', count: leads.filter((l) => l.stage === 'trial_completed').length },
-    { stage: 'Enrolled', count: leads.filter((l) => l.stage === 'enrolled').length },
+    { stage: 'New', count: leads.filter((l) => l.stage === 'new_lead').length },
+    { stage: 'Contact', count: leads.filter((l) => l.stage === 'contacted').length },
+    { stage: 'Eval', count: leads.filter((l) => l.stage === 'evaluation_scheduled' || l.stage === 'evaluation_completed').length },
+    { stage: 'Trial', count: leads.filter((l) => l.stage === 'trial_done').length },
+    { stage: 'Quote', count: leads.filter((l) => l.stage === 'quote_sent' || l.stage === 'followup_pending').length },
+    { stage: 'Won', count: leads.filter((l) => l.stage === 'enrolled').length },
   ];
 
   return (

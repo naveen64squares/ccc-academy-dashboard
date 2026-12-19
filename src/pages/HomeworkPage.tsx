@@ -1,5 +1,15 @@
 import { useState } from 'react';
-import { BookOpen, ExternalLink, FileText, MessageSquare, Upload } from 'lucide-react';
+import {
+  AlertCircle,
+  BookOpen,
+  CheckCircle2,
+  ExternalLink,
+  FileText,
+  FolderOpen,
+  MessageSquare,
+  Swords,
+  Upload,
+} from 'lucide-react';
 import { EmptyState } from '../components/EmptyState';
 import { Modal } from '../components/Modal';
 import { StatusBadge } from '../components/StatusBadge';
@@ -7,6 +17,10 @@ import { useAcademyData } from '../context/AcademyDataContext';
 import { useAuth } from '../context/AuthContext';
 import { formatDateTime, HOMEWORK_STATUS_LABELS } from '../lib/format';
 import type { HomeworkStatus, HomeworkSubmission } from '../types/database';
+
+const MAX_FILE_SIZE_MB = 100;
+const MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024;
+const DRIVE_SUBMISSION_FOLDER = 'https://drive.google.com/drive/folders/ccc-academy-homework';
 
 export function HomeworkPage() {
   const { user } = useAuth();
@@ -18,37 +32,88 @@ export function HomeworkPage() {
   const coachId = user?.linked_coach_id ?? 'coach-1';
   const studentId = user?.linked_student_id ?? 'stu-1';
 
-  const visibleHomework = isAdmin
+  const scopedHomework = isAdmin
     ? homework
     : isCoach
       ? homework.filter((h) => h.coach_id === coachId)
       : homework.filter((h) => h.student_id === studentId);
 
+  const [statusFilter, setStatusFilter] = useState<'all' | HomeworkStatus>('all');
+  const visibleHomework = scopedHomework.filter(
+    (h) => statusFilter === 'all' || h.status === statusFilter,
+  );
+
   const [showSubmit, setShowSubmit] = useState(false);
   const [reviewing, setReviewing] = useState<HomeworkSubmission | null>(null);
   const [feedback, setFeedback] = useState('');
   const [reviewStatus, setReviewStatus] = useState<HomeworkStatus>('reviewed');
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
 
   const [uploadForm, setUploadForm] = useState({
     title: '',
     drive_file_url: '',
     drive_file_name: '',
-    file_size_mb: '0.8',
+    file_size_mb: '',
+    lichess_url: '',
   });
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setFileError(null);
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const sizeMb = Number((file.size / (1024 * 1024)).toFixed(2));
+    if (file.size > MAX_FILE_SIZE_BYTES) {
+      setFileError(
+        `"${file.name}" is ${sizeMb} MB, which exceeds the 100 MB Google Drive homework limit. Please compress the video/PDF or share a direct Drive link.`,
+      );
+      setUploadForm((prev) => ({
+        ...prev,
+        drive_file_name: '',
+        file_size_mb: '',
+      }));
+      return;
+    }
+
+    setUploadForm((prev) => ({
+      ...prev,
+      drive_file_name: file.name,
+      file_size_mb: String(Math.max(sizeMb, 0.01)),
+      drive_file_url:
+        prev.drive_file_url ||
+        `${DRIVE_SUBMISSION_FOLDER}/${encodeURIComponent(file.name)}`,
+    }));
+  };
 
   const handleUpload = (e: React.FormEvent) => {
     e.preventDefault();
+    const numericSize = Number(uploadForm.file_size_mb) || 0;
+    if (numericSize > MAX_FILE_SIZE_MB) {
+      setFileError(`File size must be ${MAX_FILE_SIZE_MB} MB or smaller.`);
+      return;
+    }
     const stu = students.find((s) => s.id === studentId);
     submitHomework({
       student_id: studentId,
       coach_id: stu?.assigned_coach_id ?? 'coach-1',
       title: uploadForm.title.trim(),
-      drive_file_url: uploadForm.drive_file_url.trim(),
-      drive_file_name: uploadForm.drive_file_name.trim(),
-      file_size_mb: Number(uploadForm.file_size_mb) || 0.5,
+      drive_file_url: uploadForm.drive_file_url.trim() || DRIVE_SUBMISSION_FOLDER,
+      drive_file_name: uploadForm.drive_file_name.trim() || 'homework_attachment',
+      file_size_mb: numericSize || 0.5,
+      lichess_url: uploadForm.lichess_url.trim() || null,
     });
     setShowSubmit(false);
-    setUploadForm({ title: '', drive_file_url: '', drive_file_name: '', file_size_mb: '0.8' });
+    setFileError(null);
+    setUploadForm({
+      title: '',
+      drive_file_url: '',
+      drive_file_name: '',
+      file_size_mb: '',
+      lichess_url: '',
+    });
+    setToast('Homework submitted to your coach review queue!');
+    setTimeout(() => setToast(null), 4000);
   };
 
   const handleReviewSubmit = (e: React.FormEvent) => {
@@ -56,6 +121,8 @@ export function HomeworkPage() {
     if (!reviewing) return;
     reviewHomework(reviewing.id, reviewStatus, feedback.trim());
     setReviewing(null);
+    setToast(`Updated review status to ${HOMEWORK_STATUS_LABELS[reviewStatus]}.`);
+    setTimeout(() => setToast(null), 3500);
   };
 
   return (
@@ -64,22 +131,64 @@ export function HomeworkPage() {
         <div>
           <h2 className="text-xl font-bold text-navy-900">Homework Submissions</h2>
           <p className="text-sm text-slate-500">
-            PGN games and PDF worksheets linked via Google Drive with structured coach feedback.
+            Attach PGN, PDF, image, or video files up to <strong>100 MB</strong> via Google Drive, plus optional Lichess study links.
           </p>
         </div>
-        {isStudent && (
-          <button type="button" onClick={() => setShowSubmit(true)} className="btn-gold">
-            <Upload className="h-4 w-4" />
-            Submit Homework
-          </button>
-        )}
+        <div className="flex items-center gap-2.5">
+          <a
+            href={DRIVE_SUBMISSION_FOLDER}
+            target="_blank"
+            rel="noreferrer"
+            className="btn-secondary text-xs"
+          >
+            <FolderOpen className="h-4 w-4 text-gold-600" />
+            Drive Folder
+          </a>
+          {isStudent && (
+            <button type="button" onClick={() => setShowSubmit(true)} className="btn-gold">
+              <Upload className="h-4 w-4" />
+              Submit Homework
+            </button>
+          )}
+        </div>
+      </div>
+
+      {toast && (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+          {toast}
+        </div>
+      )}
+
+      {/* Status Queue Filter Tabs */}
+      <div className="flex flex-wrap items-center gap-2">
+        {(['all', 'pending_review', 'reviewed', 'needs_revision'] as const).map((st) => {
+          const count =
+            st === 'all'
+              ? scopedHomework.length
+              : scopedHomework.filter((h) => h.status === st).length;
+          return (
+            <button
+              key={st}
+              type="button"
+              onClick={() => setStatusFilter(st)}
+              className={`rounded-full px-3.5 py-1.5 text-xs font-semibold ring-1 ring-inset transition-colors ${
+                statusFilter === st
+                  ? 'bg-navy-900 text-gold-300 ring-navy-900'
+                  : 'bg-white text-slate-600 ring-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              {st === 'all' ? 'All Submissions' : HOMEWORK_STATUS_LABELS[st]} ({count})
+            </button>
+          );
+        })}
       </div>
 
       {visibleHomework.length === 0 ? (
         <EmptyState
           icon={BookOpen}
-          title="No homework submissions yet"
-          description="Submitted PGN games and annotated PDFs will appear here for review."
+          title="No homework submissions here"
+          description="Submitted PGN games, PDFs, images, and videos (up to 100 MB) will appear in this queue."
         />
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
@@ -116,7 +225,7 @@ export function HomeworkPage() {
                       <div className="min-w-0">
                         <p className="truncate font-medium text-navy-900">{hw.drive_file_name}</p>
                         <p className="text-[11px] text-slate-400">
-                          {hw.file_size_mb} MB · {formatDateTime(hw.submitted_at)}
+                          {hw.file_size_mb} MB / 100 MB max · {formatDateTime(hw.submitted_at)}
                         </p>
                       </div>
                     </div>
@@ -130,6 +239,19 @@ export function HomeworkPage() {
                       <ExternalLink className="h-3 w-3" />
                     </a>
                   </div>
+
+                  {hw.lichess_url && (
+                    <a
+                      href={hw.lichess_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="mt-2.5 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-navy-900 transition-colors hover:bg-slate-50"
+                    >
+                      <Swords className="h-3.5 w-3.5 text-gold-600" />
+                      Open Lichess Game / Study
+                      <ExternalLink className="h-3 w-3 text-slate-400" />
+                    </a>
+                  )}
 
                   {hw.coach_feedback && (
                     <div className="mt-3 rounded-lg border border-emerald-100 bg-emerald-50/60 p-3 text-xs text-emerald-900">
@@ -163,12 +285,16 @@ export function HomeworkPage() {
         </div>
       )}
 
-      {/* Student upload modal */}
+      {/* Student Upload Modal (100 MB Validation + Drive + Optional Lichess) */}
       <Modal
         open={showSubmit}
-        onClose={() => setShowSubmit(false)}
-        title="Submit Homework"
-        subtitle="Paste the shareable Google Drive link to your PGN or PDF worksheet."
+        onClose={() => {
+          setShowSubmit(false);
+          setFileError(null);
+        }}
+        title="Submit Homework (Max 100 MB)"
+        subtitle="Attach a PGN, PDF, image, or video file to upload to Google Drive, plus optional Lichess link."
+        size="lg"
       >
         <form onSubmit={handleUpload} className="space-y-4">
           <div>
@@ -181,8 +307,45 @@ export function HomeworkPage() {
               placeholder="e.g. Sicilian Najdorf Tactics Set 14"
             />
           </div>
+
+          {/* File Attachment Drop Area with 100 MB Validation */}
           <div>
-            <label className="label-text">Google Drive URL</label>
+            <label className="label-text">Attach File (PGN, PDF, Image, or Video · Max 100 MB)</label>
+            <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-center transition-colors hover:border-gold-400 hover:bg-gold-50/40">
+              <Upload className="h-6 w-6 text-gold-600" />
+              <span className="mt-2 text-xs font-semibold text-navy-900">
+                Click to select a file from your device
+              </span>
+              <span className="mt-0.5 text-[11px] text-slate-500">
+                Supported: .pgn, .pdf, .png, .jpg, .mp4, .mov — Maximum size 100 MB
+              </span>
+              <input
+                type="file"
+                accept=".pgn,.pdf,image/*,video/*"
+                onChange={handleFileChange}
+                className="sr-only"
+              />
+            </label>
+
+            {fileError && (
+              <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-800">
+                <AlertCircle className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
+                <span>{fileError}</span>
+              </div>
+            )}
+
+            {uploadForm.drive_file_name && !fileError && (
+              <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+                <span className="inline-flex items-center gap-1.5 font-medium truncate">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                  {uploadForm.drive_file_name} ({uploadForm.file_size_mb} MB) — Ready for Google Drive
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div>
+            <label className="label-text">Google Drive File / Folder Link</label>
             <input
               required
               type="url"
@@ -192,6 +355,7 @@ export function HomeworkPage() {
               placeholder="https://drive.google.com/file/d/..."
             />
           </div>
+
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label className="label-text">File Name</label>
@@ -204,29 +368,57 @@ export function HomeworkPage() {
               />
             </div>
             <div>
-              <label className="label-text">File Size (MB)</label>
+              <label className="label-text">File Size (MB, max 100)</label>
               <input
                 type="number"
                 step="0.01"
                 min="0.01"
+                max={MAX_FILE_SIZE_MB}
                 value={uploadForm.file_size_mb}
-                onChange={(e) => setUploadForm({ ...uploadForm, file_size_mb: e.target.value })}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setFileError(
+                    val > MAX_FILE_SIZE_MB
+                      ? `File size (${val} MB) exceeds the 100 MB limit.`
+                      : null,
+                  );
+                  setUploadForm({ ...uploadForm, file_size_mb: e.target.value });
+                }}
                 className="input-field"
               />
             </div>
           </div>
+
+          <div>
+            <label className="label-text">Lichess Game / Study URL (Optional)</label>
+            <input
+              type="url"
+              value={uploadForm.lichess_url}
+              onChange={(e) => setUploadForm({ ...uploadForm, lichess_url: e.target.value })}
+              className="input-field"
+              placeholder="https://lichess.org/study/..."
+            />
+          </div>
+
           <div className="flex justify-end gap-2.5 pt-2 border-t border-slate-100">
-            <button type="button" onClick={() => setShowSubmit(false)} className="btn-secondary">
+            <button
+              type="button"
+              onClick={() => {
+                setShowSubmit(false);
+                setFileError(null);
+              }}
+              className="btn-secondary"
+            >
               Cancel
             </button>
-            <button type="submit" className="btn-gold">
-              Submit for Review
+            <button type="submit" disabled={Boolean(fileError)} className="btn-gold">
+              Submit Homework
             </button>
           </div>
         </form>
       </Modal>
 
-      {/* Coach review modal */}
+      {/* Coach Review Modal */}
       <Modal
         open={Boolean(reviewing)}
         onClose={() => setReviewing(null)}

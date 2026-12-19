@@ -60,6 +60,10 @@ interface AcademyDataContextValue {
   reviewHomework: (id: string, status: HomeworkStatus, feedback: string) => void;
   addLead: (lead: Omit<Lead, 'id' | 'created_at'>) => void;
   updateLeadStage: (id: string, stage: LeadStage) => void;
+  convertLeadToStudent: (
+    leadId: string,
+    studentData: Omit<Student, 'id' | 'student_code'>,
+  ) => string;
   updateSettings: (partial: Partial<AcademySettings>) => void;
 }
 
@@ -267,6 +271,21 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
     setLeads((prev) => prev.map((l) => (l.id === id ? { ...l, stage } : l)));
   };
 
+  const convertLeadToStudent = (
+    leadId: string,
+    studentData: Omit<Student, 'id' | 'student_code'>,
+  ) => {
+    const newId = uid('stu');
+    const code = `CCC-2026-${String(students.length + 1).padStart(3, '0')}`;
+    setStudents((prev) => [{ ...studentData, id: newId, student_code: code }, ...prev]);
+    setLeads((prev) =>
+      prev.map((l) =>
+        l.id === leadId ? { ...l, stage: 'enrolled', converted_student_id: code } : l,
+      ),
+    );
+    return code;
+  };
+
   const updateSettings = (partial: Partial<AcademySettings>) => {
     setSettings((prev) => ({ ...prev, ...partial }));
   };
@@ -297,6 +316,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         reviewHomework,
         addLead,
         updateLeadStage,
+        convertLeadToStudent,
         updateSettings,
       }}
     >

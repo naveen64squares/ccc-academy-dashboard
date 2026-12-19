@@ -57,7 +57,17 @@ do $$ begin
 exception when duplicate_object then null; end $$;
 
 do $$ begin
-  create type public.lead_stage as enum ('new', 'contacted', 'trial_scheduled', 'trial_completed', 'enrolled', 'lost');
+  create type public.lead_stage as enum (
+    'new_lead',
+    'contacted',
+    'evaluation_scheduled',
+    'evaluation_completed',
+    'trial_done',
+    'quote_sent',
+    'followup_pending',
+    'enrolled',
+    'lost'
+  );
 exception when duplicate_object then null; end $$;
 
 -- 3. CORE TABLES
@@ -200,7 +210,7 @@ create table if not exists public.payments (
   updated_at timestamptz not null default now()
 );
 
--- 3.9 Homework Submissions (Google Drive references)
+-- 3.9 Homework Submissions (Google Drive references, max 100 MB)
 create table if not exists public.homework_submissions (
   id uuid primary key default gen_random_uuid(),
   student_id uuid not null references public.students (id) on delete cascade,
@@ -208,7 +218,8 @@ create table if not exists public.homework_submissions (
   title text not null,
   drive_file_url text not null,
   drive_file_name text not null,
-  file_size_mb numeric(8, 2) not null default 0 check (file_size_mb >= 0),
+  file_size_mb numeric(8, 2) not null default 0 check (file_size_mb >= 0 and file_size_mb <= 100),
+  lichess_url text,
   status public.homework_status not null default 'pending_review',
   coach_feedback text,
   submitted_at timestamptz not null default now(),
@@ -227,9 +238,10 @@ create table if not exists public.leads (
   country text not null default 'India',
   timezone text not null default 'Asia/Kolkata',
   source text not null default 'Website',
-  stage public.lead_stage not null default 'new',
+  stage public.lead_stage not null default 'new_lead',
   notes text,
   assigned_coach_id uuid references public.coaches (id) on delete set null,
+  converted_student_id uuid references public.students (id) on delete set null,
   trial_date timestamptz,
   next_followup_at timestamptz,
   created_at timestamptz not null default now(),

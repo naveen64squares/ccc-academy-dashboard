@@ -33,10 +33,13 @@ export type PaymentStatus = 'paid' | 'pending' | 'overdue' | 'refunded';
 export type HomeworkStatus = 'pending_review' | 'reviewed' | 'needs_revision';
 
 export type LeadStage =
-  | 'new'
+  | 'new_lead'
   | 'contacted'
-  | 'trial_scheduled'
-  | 'trial_completed'
+  | 'evaluation_scheduled'
+  | 'evaluation_completed'
+  | 'trial_done'
+  | 'quote_sent'
+  | 'followup_pending'
   | 'enrolled'
   | 'lost';
 
@@ -162,6 +165,7 @@ export interface HomeworkSubmission {
   drive_file_url: string;
   drive_file_name: string;
   file_size_mb: number;
+  lichess_url?: string | null;
   status: HomeworkStatus;
   coach_feedback?: string | null;
   submitted_at: string;
@@ -181,6 +185,7 @@ export interface Lead {
   stage: LeadStage;
   notes?: string | null;
   assigned_coach_id: string | null;
+  converted_student_id?: string | null;
   trial_date?: string | null;
   next_followup_at?: string | null;
   created_at: string;

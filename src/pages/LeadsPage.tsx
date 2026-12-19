@@ -1,29 +1,58 @@
-import { useState } from 'react';
-import { Calendar, Globe2, Kanban, List, Plus } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import {
+  Calendar,
+  CheckCircle2,
+  Globe2,
+  GripVertical,
+  Kanban,
+  List,
+  MessageCircle,
+  Phone,
+  Plus,
+  Search,
+  UserPlus,
+} from 'lucide-react';
 import { Modal } from '../components/Modal';
 import { StatusBadge } from '../components/StatusBadge';
 import { useAcademyData } from '../context/AcademyDataContext';
 import {
+  buildLeadWhatsAppUrl,
+  buildTelUrl,
+  CLASS_TYPE_PRICING,
   formatDateTime,
   LEAD_STAGE_LABELS,
   LEAD_STAGES,
   TIMEZONE_OFFSETS,
 } from '../lib/format';
-import type { LeadStage } from '../types/database';
+import type { CurrencyCode, Lead, LeadStage } from '../types/database';
 
-const STAGE_TONES: Record<LeadStage, 'blue' | 'indigo' | 'gold' | 'teal' | 'green' | 'slate'> = {
-  new: 'blue',
+const STAGE_TONES: Record<LeadStage, 'blue' | 'indigo' | 'gold' | 'teal' | 'green' | 'slate' | 'amber' | 'red'> = {
+  new_lead: 'blue',
   contacted: 'indigo',
-  trial_scheduled: 'gold',
-  trial_completed: 'teal',
+  evaluation_scheduled: 'gold',
+  evaluation_completed: 'teal',
+  trial_done: 'amber',
+  quote_sent: 'gold',
+  followup_pending: 'red',
   enrolled: 'green',
   lost: 'slate',
 };
 
+const SOURCES = ['Website', 'WhatsApp', 'Instagram', 'Referral'];
+
 export function LeadsPage() {
-  const { leads, coaches, addLead, updateLeadStage } = useAcademyData();
+  const { leads, coaches, feePlans, addLead, updateLeadStage, convertLeadToStudent } =
+    useAcademyData();
+
   const [view, setView] = useState<'pipeline' | 'table'>('pipeline');
+  const [search, setSearch] = useState('');
+  const [sourceFilter, setSourceFilter] = useState('all');
+  const [draggedLeadId, setDraggedLeadId] = useState<string | null>(null);
+  const [dropTargetStage, setDropTargetStage] = useState<LeadStage | null>(null);
+
   const [showAdd, setShowAdd] = useState(false);
+  const [convertingLead, setConvertingLead] = useState<Lead | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
 
   const [form, setForm] = useState({
     parent_name: '',
@@ -33,13 +62,34 @@ export function LeadsPage() {
     email: '',
     country: 'India',
     timezone: 'Asia/Kolkata',
-    source: 'Website Form',
-    stage: 'new' as LeadStage,
+    source: 'Website',
+    stage: 'new_lead' as LeadStage,
     assigned_coach_id: '',
+    next_followup_at: '',
     notes: '',
   });
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const [convertForm, setConvertForm] = useState({
+    fee_plan_id: feePlans[0]?.id ?? '',
+    assigned_coach_id: coaches[0]?.id ?? '',
+    balance_classes: String(feePlans[0]?.classes_included ?? 8),
+  });
+
+  const filteredLeads = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return leads.filter((l) => {
+      const matchesQ =
+        !q ||
+        l.student_name.toLowerCase().includes(q) ||
+        l.parent_name.toLowerCase().includes(q) ||
+        l.phone.toLowerCase().includes(q) ||
+        l.country.toLowerCase().includes(q);
+      const matchesSource = sourceFilter === 'all' || l.source === sourceFilter;
+      return matchesQ && matchesSource;
+    });
+  }, [leads, search, sourceFilter]);
+
+  const handleAddSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     addLead({
       parent_name: form.parent_name.trim(),
@@ -52,6 +102,7 @@ export function LeadsPage() {
       source: form.source,
       stage: form.stage,
       assigned_coach_id: form.assigned_coach_id || null,
+      next_followup_at: form.next_followup_at ? new Date(form.next_followup_at).toISOString() : null,
       notes: form.notes.trim() || null,
     });
     setShowAdd(false);
@@ -61,20 +112,84 @@ export function LeadsPage() {
       student_name: '',
       phone: '',
       email: '',
+      next_followup_at: '',
       notes: '',
     }));
   };
 
+  const openConvertModal = (lead: Lead) => {
+    const defaultPlan =
+      lead.country !== 'India'
+        ? feePlans.find((f) => f.id === 'plan-1on1-usd') ?? feePlans[0]
+        : feePlans[0];
+    setConvertForm({
+      fee_plan_id: defaultPlan?.id ?? '',
+      assigned_coach_id: lead.assigned_coach_id ?? coaches[0]?.id ?? '',
+      balance_classes: String(defaultPlan?.classes_included ?? 8),
+    });
+    setConvertingLead(lead);
+  };
+
+  const handleConfirmConvert = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!convertingLead) return;
+    const plan = feePlans.find((p) => p.id === convertForm.fee_plan_id) ?? feePlans[0];
+    const currency: CurrencyCode = plan?.currency ?? 'INR';
+    const studentCode = convertLeadToStudent(convertingLead.id, {
+      full_name: convertingLead.student_name,
+      email: convertingLead.email,
+      phone: convertingLead.phone,
+      parent_name: convertingLead.parent_name,
+      parent_email: convertingLead.email,
+      parent_phone: convertingLead.phone,
+      country: convertingLead.country,
+      timezone: convertingLead.timezone,
+      currency,
+      age: convertingLead.student_age ?? null,
+      assigned_coach_id: convertForm.assigned_coach_id || null,
+      primary_batch_id: null,
+      class_type: plan?.class_type ?? 'one_on_one',
+      fee_plan_id: plan?.id ?? null,
+      fee_plan: plan?.name ?? 'Custom Plan',
+      balance_classes: Number(convertForm.balance_classes) || 8,
+      status: 'active',
+      joined_at: new Date().toISOString().slice(0, 10),
+      notes: `Converted from CRM Lead (${convertingLead.source}). ${convertingLead.notes ?? ''}`.trim(),
+    });
+    setConvertingLead(null);
+    setToast(
+      `Converted ${convertingLead.student_name} into an active student (${studentCode}) with +${convertForm.balance_classes} classes!`,
+    );
+    setTimeout(() => setToast(null), 5000);
+  };
+
+  const handleDropOnStage = (stage: LeadStage) => {
+    if (draggedLeadId) {
+      updateLeadStage(draggedLeadId, stage);
+      if (stage === 'enrolled') {
+        const lead = leads.find((l) => l.id === draggedLeadId);
+        if (lead && !lead.converted_student_id) {
+          setToast(
+            `${lead.student_name} moved to Stage 8 (Enrolled). Click "Convert to Student" to add them to the roster.`,
+          );
+          setTimeout(() => setToast(null), 4500);
+        }
+      }
+    }
+    setDraggedLeadId(null);
+    setDropTargetStage(null);
+  };
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-navy-900">Leads &amp; Trial CRM</h2>
+          <h2 className="text-xl font-bold text-navy-900">9-Stage Lead Conversion CRM</h2>
           <p className="text-sm text-slate-500">
-            Track global parent inquiries from first contact through trial class and enrollment.
+            Drag and drop leads across stages, contact parents in one click, and convert won leads to students.
           </p>
         </div>
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1">
             <button
               type="button"
@@ -84,7 +199,7 @@ export function LeadsPage() {
               }`}
             >
               <Kanban className="h-3.5 w-3.5" />
-              Pipeline
+              Kanban
             </button>
             <button
               type="button"
@@ -104,85 +219,202 @@ export function LeadsPage() {
         </div>
       </div>
 
+      {toast && (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+          {toast}
+        </div>
+      )}
+
+      {/* Search & Source Filter */}
+      <div className="card p-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative flex-1 min-w-[220px] max-w-md">
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search student, parent, phone, country…"
+              className="input-field pl-9"
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {['all', ...SOURCES].map((src) => (
+              <button
+                key={src}
+                type="button"
+                onClick={() => setSourceFilter(src)}
+                className={`rounded-full px-3 py-1 text-xs font-semibold ring-1 ring-inset transition-colors ${
+                  sourceFilter === src
+                    ? 'bg-navy-900 text-gold-300 ring-navy-900'
+                    : 'bg-white text-slate-600 ring-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                {src === 'all' ? `All (${leads.length})` : src}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* KANBAN VIEW (9-Stage Horizontal Scroll Drag-and-Drop Board) */}
       {view === 'pipeline' ? (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {LEAD_STAGES.map((stage) => {
-            const stageLeads = leads.filter((l) => l.stage === stage);
-            return (
-              <div key={stage} className="rounded-xl border border-slate-200 bg-slate-100/70 p-3.5">
-                <div className="flex items-center justify-between mb-3 px-1">
-                  <StatusBadge label={LEAD_STAGE_LABELS[stage]} tone={STAGE_TONES[stage]} dot />
-                  <span className="text-xs font-bold text-slate-600">{stageLeads.length}</span>
-                </div>
+        <div className="overflow-x-auto pb-4 -mx-1 px-1">
+          <div className="flex gap-3.5 min-w-max items-start">
+            {LEAD_STAGES.map((stage) => {
+              const stageLeads = filteredLeads.filter((l) => l.stage === stage);
+              const isDropTarget = dropTargetStage === stage;
+              return (
+                <div
+                  key={stage}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDropTargetStage(stage);
+                  }}
+                  onDragLeave={() => {
+                    if (dropTargetStage === stage) setDropTargetStage(null);
+                  }}
+                  onDrop={() => handleDropOnStage(stage)}
+                  className={`w-[285px] shrink-0 rounded-xl border p-3 transition-colors ${
+                    isDropTarget
+                      ? 'border-gold-500 bg-gold-50/70 ring-2 ring-gold-400/40'
+                      : 'border-slate-200 bg-slate-100/75'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 mb-3 px-0.5">
+                    <StatusBadge
+                      label={LEAD_STAGE_LABELS[stage]}
+                      tone={STAGE_TONES[stage]}
+                      dot
+                      className="text-[11px] truncate max-w-[215px]"
+                    />
+                    <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-bold text-slate-600 ring-1 ring-slate-200">
+                      {stageLeads.length}
+                    </span>
+                  </div>
 
-                <div className="space-y-3">
-                  {stageLeads.length === 0 ? (
-                    <div className="rounded-lg border border-dashed border-slate-300 py-6 text-center text-xs text-slate-400">
-                      No leads in stage
-                    </div>
-                  ) : (
-                    stageLeads.map((lead) => {
-                      const coach = coaches.find((c) => c.id === lead.assigned_coach_id);
-                      return (
-                        <div key={lead.id} className="card p-3.5 space-y-2.5">
-                          <div className="flex items-start justify-between gap-2">
-                            <div>
-                              <p className="text-sm font-semibold text-navy-900">
-                                {lead.student_name}
-                                {lead.student_age ? `, ${lead.student_age}y` : ''}
-                              </p>
-                              <p className="text-[11px] text-slate-500">Parent: {lead.parent_name}</p>
+                  <div className="space-y-2.5 min-h-[140px]">
+                    {stageLeads.length === 0 ? (
+                      <div className="rounded-lg border border-dashed border-slate-300 bg-white/40 py-8 text-center text-[11px] text-slate-400">
+                        Drop lead here
+                      </div>
+                    ) : (
+                      stageLeads.map((lead) => {
+                        const coach = coaches.find((c) => c.id === lead.assigned_coach_id);
+                        return (
+                          <div
+                            key={lead.id}
+                            draggable
+                            onDragStart={() => setDraggedLeadId(lead.id)}
+                            onDragEnd={() => {
+                              setDraggedLeadId(null);
+                              setDropTargetStage(null);
+                            }}
+                            className={`card p-3.5 space-y-2.5 cursor-grab active:cursor-grabbing transition-shadow hover:shadow-card-hover ${
+                              draggedLeadId === lead.id ? 'opacity-50 ring-2 ring-gold-400' : ''
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex items-start gap-1.5 min-w-0">
+                                <GripVertical className="h-4 w-4 shrink-0 text-slate-300 mt-0.5" />
+                                <div className="min-w-0">
+                                  <p className="text-sm font-semibold text-navy-900 truncate">
+                                    {lead.student_name}
+                                    {lead.student_age ? `, ${lead.student_age}y` : ''}
+                                  </p>
+                                  <p className="text-[11px] text-slate-500 truncate">
+                                    {lead.parent_name} · {lead.phone}
+                                  </p>
+                                </div>
+                              </div>
+                              <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                                {lead.source}
+                              </span>
                             </div>
-                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
-                              {lead.source}
-                            </span>
-                          </div>
 
-                          <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
-                            <Globe2 className="h-3 w-3 shrink-0" />
-                            <span>
-                              {lead.country} · {TIMEZONE_OFFSETS[lead.timezone] ?? lead.timezone}
-                            </span>
-                          </div>
-
-                          {lead.trial_date && (
-                            <div className="flex items-center gap-1.5 text-[11px] font-medium text-gold-800 bg-gold-50 rounded px-2 py-1">
-                              <Calendar className="h-3 w-3 shrink-0" />
-                              Trial: {formatDateTime(lead.trial_date)}
+                            <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                              <Globe2 className="h-3 w-3 shrink-0" />
+                              <span className="truncate">
+                                {lead.country} · {TIMEZONE_OFFSETS[lead.timezone] ?? lead.timezone}
+                              </span>
                             </div>
-                          )}
 
-                          {lead.notes && (
-                            <p className="text-[11px] text-slate-600 line-clamp-2">{lead.notes}</p>
-                          )}
+                            {lead.next_followup_at && (
+                              <div className="flex items-center gap-1.5 rounded bg-gold-50 px-2 py-1 text-[11px] font-medium text-gold-800">
+                                <Calendar className="h-3 w-3 shrink-0" />
+                                Follow-up: {formatDateTime(lead.next_followup_at)}
+                              </div>
+                            )}
 
-                          <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2">
-                            <span className="text-[11px] text-slate-400 truncate">
-                              {coach ? `${coach.title ?? ''} ${coach.name}` : 'Unassigned'}
-                            </span>
-                            <select
-                              aria-label={`Move stage for ${lead.student_name}`}
-                              value={lead.stage}
-                              onChange={(e) => updateLeadStage(lead.id, e.target.value as LeadStage)}
-                              className="rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-navy-900 focus:border-gold-500 focus:outline-none"
-                            >
-                              {LEAD_STAGES.map((st) => (
-                                <option key={st} value={st}>
-                                  {LEAD_STAGE_LABELS[st]}
-                                </option>
+                            {/* One-click WhatsApp & Call */}
+                            <div className="flex items-center gap-1.5">
+                              <a
+                                href={buildLeadWhatsAppUrl(lead.phone, lead.student_name, lead.stage)}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-emerald-600 px-2 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-emerald-700"
+                              >
+                                <MessageCircle className="h-3.5 w-3.5" />
+                                WhatsApp
+                              </a>
+                              <a
+                                href={buildTelUrl(lead.phone)}
+                                className="inline-flex flex-1 items-center justify-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-navy-900 transition-colors hover:bg-slate-50"
+                              >
+                                <Phone className="h-3.5 w-3.5 text-gold-600" />
+                                Call
+                              </a>
+                            </div>
+
+                            {/* One-click Convert to Student on Stage 8 (Enrolled) */}
+                            {stage === 'enrolled' &&
+                              (lead.converted_student_id ? (
+                                <div className="rounded-md bg-emerald-50 px-2.5 py-1.5 text-center text-[11px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200">
+                                  Converted ✓ {lead.converted_student_id}
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => openConvertModal(lead)}
+                                  className="btn-gold w-full py-1.5 text-xs"
+                                >
+                                  <UserPlus className="h-3.5 w-3.5" />
+                                  Convert to Student
+                                </button>
                               ))}
-                            </select>
+
+                            <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2">
+                              <span className="text-[10px] text-slate-400 truncate">
+                                {coach ? `${coach.title ?? ''} ${coach.name}` : 'Unassigned'}
+                              </span>
+                              <select
+                                aria-label={`Move stage for ${lead.student_name}`}
+                                value={lead.stage}
+                                onChange={(e) =>
+                                  updateLeadStage(lead.id, e.target.value as LeadStage)
+                                }
+                                className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-navy-900 max-w-[130px]"
+                              >
+                                {LEAD_STAGES.map((st) => (
+                                  <option key={st} value={st}>
+                                    {LEAD_STAGE_LABELS[st]}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
                           </div>
-                        </div>
-                      );
-                    })
-                  )}
+                        );
+                      })
+                    )}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
       ) : (
+        /* TABLE VIEW */
         <div className="card overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
@@ -190,60 +422,187 @@ export function LeadsPage() {
                 <tr>
                   <th className="px-5 py-3.5">Student / Parent</th>
                   <th className="px-4 py-3.5">Contact</th>
-                  <th className="px-4 py-3.5">Region</th>
-                  <th className="px-4 py-3.5">Source</th>
-                  <th className="px-4 py-3.5">Trial Date</th>
-                  <th className="px-5 py-3.5">Stage</th>
+                  <th className="px-4 py-3.5">Region &amp; TZ</th>
+                  <th className="px-4 py-3.5">Source / Coach</th>
+                  <th className="px-4 py-3.5">Follow-Up</th>
+                  <th className="px-4 py-3.5">Stage</th>
+                  <th className="px-5 py-3.5 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {leads.map((lead) => (
-                  <tr key={lead.id} className="hover:bg-slate-50/70">
-                    <td className="px-5 py-3.5">
-                      <div className="font-semibold text-navy-900">{lead.student_name}</div>
-                      <div className="text-xs text-slate-500">{lead.parent_name}</div>
-                    </td>
-                    <td className="px-4 py-3.5 text-xs text-slate-600">
-                      <div>{lead.phone}</div>
-                      <div className="text-slate-400">{lead.email}</div>
-                    </td>
-                    <td className="px-4 py-3.5 text-xs text-slate-600">
-                      {lead.country}
-                      <div className="text-[11px] text-slate-400">{lead.timezone}</div>
-                    </td>
-                    <td className="px-4 py-3.5 text-xs text-slate-600">{lead.source}</td>
-                    <td className="px-4 py-3.5 text-xs text-slate-600">
-                      {formatDateTime(lead.trial_date)}
-                    </td>
-                    <td className="px-5 py-3.5">
-                      <select
-                        value={lead.stage}
-                        onChange={(e) => updateLeadStage(lead.id, e.target.value as LeadStage)}
-                        className="input-field py-1 text-xs w-auto"
-                      >
-                        {LEAD_STAGES.map((st) => (
-                          <option key={st} value={st}>
-                            {LEAD_STAGE_LABELS[st]}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                  </tr>
-                ))}
+                {filteredLeads.map((lead) => {
+                  const coach = coaches.find((c) => c.id === lead.assigned_coach_id);
+                  return (
+                    <tr key={lead.id} className="hover:bg-slate-50/70">
+                      <td className="px-5 py-3.5">
+                        <div className="font-semibold text-navy-900">{lead.student_name}</div>
+                        <div className="text-xs text-slate-500">{lead.parent_name}</div>
+                      </td>
+                      <td className="px-4 py-3.5 text-xs text-slate-600">
+                        <div>{lead.phone}</div>
+                        <div className="text-slate-400">{lead.email}</div>
+                      </td>
+                      <td className="px-4 py-3.5 text-xs text-slate-600">
+                        {lead.country}
+                        <div className="text-[11px] text-slate-400">{lead.timezone}</div>
+                      </td>
+                      <td className="px-4 py-3.5 text-xs text-slate-600">
+                        <div className="font-medium text-navy-900">{lead.source}</div>
+                        <div className="text-[11px] text-slate-400">
+                          {coach ? `${coach.title ?? ''} ${coach.name}` : 'Unassigned'}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3.5 text-xs text-slate-600 whitespace-nowrap">
+                        {formatDateTime(lead.next_followup_at)}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <select
+                          value={lead.stage}
+                          onChange={(e) => updateLeadStage(lead.id, e.target.value as LeadStage)}
+                          className="input-field py-1 text-xs w-auto max-w-[190px]"
+                        >
+                          {LEAD_STAGES.map((st) => (
+                            <option key={st} value={st}>
+                              {LEAD_STAGE_LABELS[st]}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <a
+                            href={buildLeadWhatsAppUrl(lead.phone, lead.student_name, lead.stage)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                          >
+                            <MessageCircle className="h-3 w-3" /> WA
+                          </a>
+                          <a
+                            href={buildTelUrl(lead.phone)}
+                            className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-navy-900 hover:bg-slate-50"
+                          >
+                            <Phone className="h-3 w-3 text-gold-600" /> Call
+                          </a>
+                          {lead.stage === 'enrolled' && !lead.converted_student_id && (
+                            <button
+                              type="button"
+                              onClick={() => openConvertModal(lead)}
+                              className="inline-flex items-center gap-1 rounded bg-gold-500 px-2 py-1 text-[11px] font-semibold text-navy-950 hover:bg-gold-400"
+                            >
+                              <UserPlus className="h-3 w-3" /> Convert
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         </div>
       )}
 
+      {/* Convert to Student Modal */}
+      <Modal
+        open={Boolean(convertingLead)}
+        onClose={() => setConvertingLead(null)}
+        title={`Convert ${convertingLead?.student_name ?? ''} to Student`}
+        subtitle="Creates an active student record in the roster and assigns their starting class balance."
+      >
+        {convertingLead && (
+          <form onSubmit={handleConfirmConvert} className="space-y-4">
+            <div className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600 space-y-1">
+              <p>
+                <strong className="text-navy-900">Parent:</strong> {convertingLead.parent_name} (
+                {convertingLead.phone})
+              </p>
+              <p>
+                <strong className="text-navy-900">Region:</strong> {convertingLead.country} ·{' '}
+                {convertingLead.timezone}
+              </p>
+            </div>
+            <div>
+              <label className="label-text">Fee Plan</label>
+              <select
+                value={convertForm.fee_plan_id}
+                onChange={(e) => {
+                  const plan = feePlans.find((f) => f.id === e.target.value);
+                  setConvertForm((prev) => ({
+                    ...prev,
+                    fee_plan_id: e.target.value,
+                    balance_classes: String(plan?.classes_included ?? 8),
+                  }));
+                }}
+                className="input-field"
+              >
+                {feePlans.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} — {CLASS_TYPE_PRICING[p.class_type].defaultFeeLabel}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="label-text">Assigned Coach</label>
+                <select
+                  value={convertForm.assigned_coach_id}
+                  onChange={(e) =>
+                    setConvertForm({ ...convertForm, assigned_coach_id: e.target.value })
+                  }
+                  className="input-field"
+                >
+                  {coaches
+                    .filter((c) => c.active)
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.title ? `${c.title} ` : ''}
+                        {c.name}
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div>
+                <label className="label-text">Opening Balance (Classes)</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={convertForm.balance_classes}
+                  onChange={(e) =>
+                    setConvertForm({ ...convertForm, balance_classes: e.target.value })
+                  }
+                  className="input-field"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2.5 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setConvertingLead(null)}
+                className="btn-secondary"
+              >
+                Cancel
+              </button>
+              <button type="submit" className="btn-gold">
+                <UserPlus className="h-4 w-4" />
+                Confirm Enrollment
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* Add Lead Modal */}
       <Modal
         open={showAdd}
         onClose={() => setShowAdd(false)}
         title="Add New Inquiry Lead"
-        subtitle="Capture a prospective family for trial scheduling and follow-up."
+        subtitle="Capture a prospective family into the 9-stage conversion pipeline."
         size="lg"
       >
-        <form onSubmit={handleSubmit} className="grid gap-4 sm:grid-cols-2">
+        <form onSubmit={handleAddSubmit} className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className="label-text">Parent Name</label>
             <input
@@ -269,6 +628,7 @@ export function LeadsPage() {
               value={form.phone}
               onChange={(e) => setForm({ ...form, phone: e.target.value })}
               className="input-field"
+              placeholder="+91 98422 XXXXX"
             />
           </div>
           <div>
@@ -304,35 +664,57 @@ export function LeadsPage() {
             </select>
           </div>
           <div>
-            <label className="label-text">Lead Source</label>
+            <label className="label-text">Source</label>
             <select
               value={form.source}
               onChange={(e) => setForm({ ...form, source: e.target.value })}
               className="input-field"
             >
-              <option>Website Form</option>
-              <option>Google Search</option>
-              <option>Instagram</option>
-              <option>Parent Referral</option>
-              <option>YouTube</option>
-              <option>Tournament Stall</option>
+              {SOURCES.map((s) => (
+                <option key={s}>{s}</option>
+              ))}
             </select>
           </div>
           <div>
-            <label className="label-text">Assign Trial Coach</label>
+            <label className="label-text">Assign Coach</label>
             <select
               value={form.assigned_coach_id}
               onChange={(e) => setForm({ ...form, assigned_coach_id: e.target.value })}
               className="input-field"
             >
               <option value="">Unassigned</option>
-              {coaches.filter((c) => c.active).map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.title ? `${c.title} ` : ''}
-                  {c.name}
+              {coaches
+                .filter((c) => c.active)
+                .map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.title ? `${c.title} ` : ''}
+                    {c.name}
+                  </option>
+                ))}
+            </select>
+          </div>
+          <div>
+            <label className="label-text">Starting Stage</label>
+            <select
+              value={form.stage}
+              onChange={(e) => setForm({ ...form, stage: e.target.value as LeadStage })}
+              className="input-field"
+            >
+              {LEAD_STAGES.map((st) => (
+                <option key={st} value={st}>
+                  {LEAD_STAGE_LABELS[st]}
                 </option>
               ))}
             </select>
+          </div>
+          <div>
+            <label className="label-text">Next Follow-Up</label>
+            <input
+              type="datetime-local"
+              value={form.next_followup_at}
+              onChange={(e) => setForm({ ...form, next_followup_at: e.target.value })}
+              className="input-field"
+            />
           </div>
           <div className="sm:col-span-2">
             <label className="label-text">Notes</label>

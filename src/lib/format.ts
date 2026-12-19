@@ -181,22 +181,38 @@ export const HOMEWORK_STATUS_LABELS: Record<HomeworkStatus, string> = {
 };
 
 export const LEAD_STAGE_LABELS: Record<LeadStage, string> = {
-  new: 'New Inquiry',
-  contacted: 'Contacted',
-  trial_scheduled: 'Trial Scheduled',
-  trial_completed: 'Trial Completed',
-  enrolled: 'Enrolled',
-  lost: 'Closed / Lost',
+  new_lead: '1. New Lead',
+  contacted: '2. Contacted',
+  evaluation_scheduled: '3. Skill Evaluation Scheduled',
+  evaluation_completed: '4. Evaluation Completed',
+  trial_done: '5. Trial Class Done',
+  quote_sent: '6. Quote / Fee Sent',
+  followup_pending: '7. Follow-Up Pending',
+  enrolled: '8. Enrolled (Won)',
+  lost: '9. Closed / Lost',
 };
 
 export const LEAD_STAGES: LeadStage[] = [
-  'new',
+  'new_lead',
   'contacted',
-  'trial_scheduled',
-  'trial_completed',
+  'evaluation_scheduled',
+  'evaluation_completed',
+  'trial_done',
+  'quote_sent',
+  'followup_pending',
   'enrolled',
   'lost',
 ];
+
+export function buildLeadWhatsAppUrl(phone: string, studentName: string, stage: LeadStage): string {
+  const digits = sanitizeWhatsAppPhone(phone);
+  const message = `Namaste from Coimbatore Chess Centre! Reaching out regarding ${studentName}'s chess coaching inquiry (${LEAD_STAGE_LABELS[stage]}). How may we assist you?`;
+  return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+}
+
+export function buildTelUrl(phone: string): string {
+  return `tel:${phone.replace(/[^\d+]/g, '')}`;
+}
 
 export const TIMEZONE_OFFSETS: Record<string, string> = {
   'Asia/Kolkata': 'IST (UTC+5:30)',
