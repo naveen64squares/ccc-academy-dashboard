@@ -2,9 +2,9 @@
 -- Coimbatore Chess Centre (coimbatorechesscentre.com)
 -- Academy Dashboard — Production PostgreSQL + Supabase Schema & RLS Policies
 -- ============================================================================
--- Scale design: 2 Master Admins · 15 Coaches · 300+ Active Students
--- Roles: 'master_admin' | 'coach' | 'student'
--- Run this script in the Supabase SQL Editor on a fresh project.
+-- Clean, idempotent schema (NO mock/seed rows). Safe to re-run on a fresh
+-- or partially initialized Supabase project.
+-- Run this entire script in the Supabase SQL Editor.
 -- ============================================================================
 
 -- 1. EXTENSIONS
@@ -41,11 +41,25 @@ do $$ begin
 exception when duplicate_object then null; end $$;
 
 do $$ begin
-  create type public.attendance_status as enum ('present', 'absent_excused', 'absent_unexcused', 'rescheduled', 'holiday');
+  create type public.attendance_status as enum (
+    'present',
+    'absent_excused',
+    'absent_unexcused',
+    'rescheduled',
+    'holiday'
+  );
 exception when duplicate_object then null; end $$;
 
 do $$ begin
-  create type public.payment_mode as enum ('upi', 'bank_transfer', 'razorpay', 'stripe', 'paypal', 'cash', 'card');
+  create type public.payment_mode as enum (
+    'upi',
+    'bank_transfer',
+    'razorpay',
+    'stripe',
+    'paypal',
+    'cash',
+    'card'
+  );
 exception when duplicate_object then null; end $$;
 
 do $$ begin
@@ -128,8 +142,8 @@ create table if not exists public.batches (
   name text not null,
   class_type public.class_type not null,
   coach_id uuid references public.coaches (id) on delete set null,
-  schedule_days text[] not null default '{}', -- e.g. ARRAY['Tue', 'Thu']
-  schedule_time_ist text not null,            -- e.g. '18:00 - 19:00 IST'
+  schedule_days text[] not null default '{}',
+  schedule_time_ist text not null,
   max_students integer not null default 8 check (max_students > 0),
   meeting_link text,
   active boolean not null default true,
@@ -141,7 +155,7 @@ create table if not exists public.batches (
 create table if not exists public.students (
   id uuid primary key default gen_random_uuid(),
   profile_id uuid unique references public.profiles (id) on delete set null,
-  student_code text unique, -- e.g. 'CCC-2026-001'
+  student_code text unique,
   full_name text not null,
   email text unique not null,
   phone text,
@@ -157,7 +171,7 @@ create table if not exists public.students (
   primary_batch_id uuid references public.batches (id) on delete set null,
   class_type public.class_type not null default 'small_group',
   fee_plan_id uuid references public.fee_plans (id) on delete set null,
-  fee_plan text not null, -- Denormalized plan name for quick display/history
+  fee_plan text not null,
   balance_classes numeric(6, 2) not null default 0,
   status public.student_status not null default 'active',
   joined_at date not null default current_date,
@@ -248,7 +262,31 @@ create table if not exists public.leads (
   updated_at timestamptz not null default now()
 );
 
--- 4. INDEXES (Optimized for 300+ students, 15 coaches, high-volume attendance)
+-- 3.11 Training Puzzles & Endgames (bulk CSV / PGN upload)
+create table if not exists public.puzzles (
+  id uuid primary key default gen_random_uuid(),
+  title text not null,
+  fen text not null,
+  solution_moves text[] not null default '{}',
+  theme text not null default 'Tactics',
+  difficulty text not null default 'Intermediate' check (difficulty in ('Beginner', 'Intermediate', 'Advanced')),
+  created_by uuid references public.profiles (id) on delete set null,
+  active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+-- 3.12 Puzzle Attempts
+create table if not exists public.puzzle_attempts (
+  id uuid primary key default gen_random_uuid(),
+  puzzle_id uuid not null references public.puzzles (id) on delete cascade,
+  student_id uuid not null references public.students (id) on delete cascade,
+  solved boolean not null default false,
+  attempts integer not null default 1 check (attempts >= 1),
+  completed_at timestamptz,
+  unique (puzzle_id, student_id)
+);
+
+-- 4. INDEXES
 create index if not exists idx_students_coach on public.students (assigned_coach_id);
 create index if not exists idx_students_status on public.students (status);
 create index if not exists idx_students_balance on public.students (balance_classes);
@@ -322,7 +360,10 @@ begin
     new.id,
     new.email,
     coalesce(new.raw_user_meta_data->>'full_name', split_part(new.email, '@', 1)),
-    coalesce((new.raw_user_meta_data->>'role')::public.user_role, 'student')
+    case
+      when lower(new.email) in ('coimbatorechesscentre@gmail.com', 'naveen64squares@gmail.com') then 'master_admin'::public.user_role
+      else coalesce((new.raw_user_meta_data->>'role')::public.user_role, 'student')
+    end
   )
   on conflict (id) do nothing;
   return new;
@@ -439,46 +480,59 @@ alter table public.attendance_logs enable row level security;
 alter table public.payments enable row level security;
 alter table public.homework_submissions enable row level security;
 alter table public.leads enable row level security;
+alter table public.puzzles enable row level security;
+alter table public.puzzle_attempts enable row level security;
 
--- 8. ROW LEVEL SECURITY POLICIES
+-- 8. ROW LEVEL SECURITY POLICIES (Idempotent: DROP IF EXISTS before CREATE)
 
 -- 8.1 PROFILES
+drop policy if exists "profiles_admin_all" on public.profiles;
 create policy "profiles_admin_all" on public.profiles
   for all using (public.is_master_admin()) with check (public.is_master_admin());
 
+drop policy if exists "profiles_self_select" on public.profiles;
 create policy "profiles_self_select" on public.profiles
   for select using (id = auth.uid());
 
+drop policy if exists "profiles_self_update" on public.profiles;
 create policy "profiles_self_update" on public.profiles
   for update using (id = auth.uid())
   with check (id = auth.uid() and role = public.current_user_role());
 
 -- 8.2 COACHES
+drop policy if exists "coaches_admin_all" on public.coaches;
 create policy "coaches_admin_all" on public.coaches
   for all using (public.is_master_admin()) with check (public.is_master_admin());
 
+drop policy if exists "coaches_self_select" on public.coaches;
 create policy "coaches_self_select" on public.coaches
   for select using (profile_id = auth.uid());
 
+drop policy if exists "coaches_student_read_assigned" on public.coaches;
 create policy "coaches_student_read_assigned" on public.coaches
   for select using (
     id = (select assigned_coach_id from public.students where id = public.current_student_id())
   );
 
--- 8.3 FEE PLANS (readable by authenticated users; managed by master_admin)
+-- 8.3 FEE PLANS
+drop policy if exists "fee_plans_admin_all" on public.fee_plans;
 create policy "fee_plans_admin_all" on public.fee_plans
   for all using (public.is_master_admin()) with check (public.is_master_admin());
 
+drop policy if exists "fee_plans_authenticated_select" on public.fee_plans;
 create policy "fee_plans_authenticated_select" on public.fee_plans
   for select using (auth.role() = 'authenticated' and active = true);
 
 -- 8.4 BATCHES
+drop policy if exists "batches_admin_all" on public.batches;
 create policy "batches_admin_all" on public.batches
   for all using (public.is_master_admin()) with check (public.is_master_admin());
 
+drop policy if exists "batches_coach_select" on public.batches;
 create policy "batches_coach_select" on public.batches
   for select using (coach_id = public.current_coach_id());
 
+drop policy if exists "batches_student_select" on public.batches;
 create policy "batches_student_select" on public.batches
   for select using (
     exists (
@@ -489,19 +543,24 @@ create policy "batches_student_select" on public.batches
   );
 
 -- 8.5 STUDENTS
+drop policy if exists "students_admin_all" on public.students;
 create policy "students_admin_all" on public.students
   for all using (public.is_master_admin()) with check (public.is_master_admin());
 
+drop policy if exists "students_coach_select_assigned" on public.students;
 create policy "students_coach_select_assigned" on public.students
   for select using (assigned_coach_id = public.current_coach_id());
 
+drop policy if exists "students_self_select" on public.students;
 create policy "students_self_select" on public.students
   for select using (profile_id = auth.uid());
 
 -- 8.6 BATCH ENROLLMENTS
+drop policy if exists "enrollments_admin_all" on public.batch_enrollments;
 create policy "enrollments_admin_all" on public.batch_enrollments
   for all using (public.is_master_admin()) with check (public.is_master_admin());
 
+drop policy if exists "enrollments_coach_select" on public.batch_enrollments;
 create policy "enrollments_coach_select" on public.batch_enrollments
   for select using (
     exists (
@@ -510,13 +569,16 @@ create policy "enrollments_coach_select" on public.batch_enrollments
     )
   );
 
+drop policy if exists "enrollments_student_select" on public.batch_enrollments;
 create policy "enrollments_student_select" on public.batch_enrollments
   for select using (student_id = public.current_student_id());
 
 -- 8.7 ATTENDANCE LOGS
+drop policy if exists "attendance_admin_all" on public.attendance_logs;
 create policy "attendance_admin_all" on public.attendance_logs
   for all using (public.is_master_admin()) with check (public.is_master_admin());
 
+drop policy if exists "attendance_coach_select" on public.attendance_logs;
 create policy "attendance_coach_select" on public.attendance_logs
   for select using (
     coach_id = public.current_coach_id()
@@ -526,6 +588,7 @@ create policy "attendance_coach_select" on public.attendance_logs
     )
   );
 
+drop policy if exists "attendance_coach_insert" on public.attendance_logs;
 create policy "attendance_coach_insert" on public.attendance_logs
   for insert with check (
     coach_id = public.current_coach_id()
@@ -535,24 +598,30 @@ create policy "attendance_coach_insert" on public.attendance_logs
     )
   );
 
+drop policy if exists "attendance_coach_update" on public.attendance_logs;
 create policy "attendance_coach_update" on public.attendance_logs
   for update using (coach_id = public.current_coach_id())
   with check (coach_id = public.current_coach_id());
 
+drop policy if exists "attendance_student_select" on public.attendance_logs;
 create policy "attendance_student_select" on public.attendance_logs
   for select using (student_id = public.current_student_id());
 
 -- 8.8 PAYMENTS
+drop policy if exists "payments_admin_all" on public.payments;
 create policy "payments_admin_all" on public.payments
   for all using (public.is_master_admin()) with check (public.is_master_admin());
 
+drop policy if exists "payments_student_select" on public.payments;
 create policy "payments_student_select" on public.payments
   for select using (student_id = public.current_student_id());
 
 -- 8.9 HOMEWORK SUBMISSIONS
+drop policy if exists "homework_admin_all" on public.homework_submissions;
 create policy "homework_admin_all" on public.homework_submissions
   for all using (public.is_master_admin()) with check (public.is_master_admin());
 
+drop policy if exists "homework_coach_select" on public.homework_submissions;
 create policy "homework_coach_select" on public.homework_submissions
   for select using (
     coach_id = public.current_coach_id()
@@ -562,6 +631,7 @@ create policy "homework_coach_select" on public.homework_submissions
     )
   );
 
+drop policy if exists "homework_coach_review" on public.homework_submissions;
 create policy "homework_coach_review" on public.homework_submissions
   for update using (
     coach_id = public.current_coach_id()
@@ -578,66 +648,42 @@ create policy "homework_coach_review" on public.homework_submissions
     )
   );
 
+drop policy if exists "homework_student_select" on public.homework_submissions;
 create policy "homework_student_select" on public.homework_submissions
   for select using (student_id = public.current_student_id());
 
+drop policy if exists "homework_student_insert" on public.homework_submissions;
 create policy "homework_student_insert" on public.homework_submissions
   for insert with check (student_id = public.current_student_id());
 
--- 8.10 LEADS (Master Admin full access; coaches can view only leads assigned to them for trials)
+-- 8.10 LEADS
+drop policy if exists "leads_admin_all" on public.leads;
 create policy "leads_admin_all" on public.leads
   for all using (public.is_master_admin()) with check (public.is_master_admin());
 
+drop policy if exists "leads_coach_trial_select" on public.leads;
 create policy "leads_coach_trial_select" on public.leads
   for select using (assigned_coach_id = public.current_coach_id());
 
--- 3.11 Training Puzzles & Endgames (bulk CSV / PGN upload)
-create table if not exists public.puzzles (
-  id uuid primary key default gen_random_uuid(),
-  title text not null,
-  fen text not null,
-  solution_moves text[] not null default '{}', -- ordered SAN moves, e.g. ARRAY['Rd7+','Kd8','Rxa7']
-  theme text not null default 'Tactics',
-  difficulty text not null default 'Intermediate' check (difficulty in ('Beginner', 'Intermediate', 'Advanced')),
-  created_by uuid references public.profiles (id) on delete set null,
-  active boolean not null default true,
-  created_at timestamptz not null default now()
-);
-
-create table if not exists public.puzzle_attempts (
-  id uuid primary key default gen_random_uuid(),
-  puzzle_id uuid not null references public.puzzles (id) on delete cascade,
-  student_id uuid not null references public.students (id) on delete cascade,
-  solved boolean not null default false,
-  attempts integer not null default 1 check (attempts >= 1),
-  completed_at timestamptz,
-  unique (puzzle_id, student_id)
-);
-
--- Enable RLS & policies for puzzles
-alter table public.puzzles enable row level security;
-alter table public.puzzle_attempts enable row level security;
-
+-- 8.11 PUZZLES
+drop policy if exists "puzzles_read_authenticated" on public.puzzles;
 create policy "puzzles_read_authenticated" on public.puzzles
   for select using (auth.role() = 'authenticated' and active = true);
 
+drop policy if exists "puzzles_admin_coach_manage" on public.puzzles;
 create policy "puzzles_admin_coach_manage" on public.puzzles
   for all using (public.is_master_admin() or public.current_user_role() = 'coach')
   with check (public.is_master_admin() or public.current_user_role() = 'coach');
 
+-- 8.12 PUZZLE ATTEMPTS
+drop policy if exists "puzzle_attempts_admin_coach_select" on public.puzzle_attempts;
 create policy "puzzle_attempts_admin_coach_select" on public.puzzle_attempts
   for select using (public.is_master_admin() or public.current_user_role() = 'coach');
 
+drop policy if exists "puzzle_attempts_student_self" on public.puzzle_attempts;
 create policy "puzzle_attempts_student_self" on public.puzzle_attempts
   for all using (student_id = public.current_student_id())
   with check (student_id = public.current_student_id());
 
--- 9. SEED DEFAULT FEE PLANS (Idempotent)
-insert into public.fee_plans (name, description, class_type, classes_included, duration_days, amount, currency, inr_equivalent)
-values
-  ('Offline Group (Mon–Sat, 5:30–7:00 PM IST)', 'In-person academy group coaching, Mon–Sat evenings.', 'offline_group', 24, 30, 1600, 'INR', 1600),
-  ('Online Group of 8 (Monthly)', 'Structured online cohort of up to 8 students.', 'online_group_8', 8, 30, 1500, 'INR', 1500),
-  ('Online Group of 4 (8 Classes)', 'Focused small pod of 4 students for faster growth.', 'online_group_4', 8, 30, 3500, 'INR', 3500),
-  ('Private 1-on-1 India (8 Classes)', 'Dedicated titled coach tailored curriculum.', 'one_on_one', 8, 30, 6400, 'INR', 6400),
-  ('Private 1-on-1 Global (8 Classes)', 'International 1-on-1 coaching billed in USD.', 'one_on_one', 8, 30, 75, 'USD', 6300)
-on conflict (name) do nothing;
+-- 9. RELOAD POSTGREST SCHEMA CACHE
+notify pgrst, 'reload schema';
