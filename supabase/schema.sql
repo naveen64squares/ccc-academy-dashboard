@@ -91,7 +91,7 @@ create table if not exists public.coaches (
   id uuid primary key default gen_random_uuid(),
   profile_id uuid unique references public.profiles (id) on delete set null,
   name text not null,
-  title text not null, -- e.g. 'GM', 'IM', 'FM', 'CM', 'NM', 'FIDE Trainer', 'Coach / Instructor'
+  title text not null, -- e.g. 'GM', 'IM', 'FM', 'CM', 'NM', 'FIDE Trainer', 'Coach'
   email text unique not null,
   phone text,
   fide_rating integer check (fide_rating is null or (fide_rating >= 1000 and fide_rating <= 3000)),
