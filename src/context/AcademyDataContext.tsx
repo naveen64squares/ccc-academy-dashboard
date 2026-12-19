@@ -7,9 +7,11 @@ import {
   INITIAL_HOMEWORK,
   INITIAL_LEADS,
   INITIAL_PAYMENTS,
+  INITIAL_PUZZLES,
   INITIAL_STUDENTS,
 } from '../data/mockData';
 import { CURRENCY_TO_INR } from '../lib/format';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import type {
   AttendanceLog,
   Batch,
@@ -20,6 +22,7 @@ import type {
   Lead,
   LeadStage,
   Payment,
+  Puzzle,
   Student,
 } from '../types/database';
 
@@ -41,6 +44,8 @@ interface AcademyDataContextValue {
   payments: Payment[];
   homework: HomeworkSubmission[];
   leads: Lead[];
+  puzzles: Puzzle[];
+  completedPuzzleIds: string[];
   settings: AcademySettings;
   addStudent: (student: Omit<Student, 'id' | 'student_code'>) => void;
   updateStudentStatus: (id: string, status: Student['status']) => void;
@@ -64,6 +69,8 @@ interface AcademyDataContextValue {
     leadId: string,
     studentData: Omit<Student, 'id' | 'student_code'>,
   ) => string;
+  addPuzzles: (items: Array<Omit<Puzzle, 'id' | 'created_at'>>) => Promise<number>;
+  markPuzzleCompleted: (puzzleId: string) => void;
   updateSettings: (partial: Partial<AcademySettings>) => void;
 }
 
@@ -82,6 +89,8 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
   const [payments, setPayments] = useState<Payment[]>(INITIAL_PAYMENTS);
   const [homework, setHomework] = useState<HomeworkSubmission[]>(INITIAL_HOMEWORK);
   const [leads, setLeads] = useState<Lead[]>(INITIAL_LEADS);
+  const [puzzles, setPuzzles] = useState<Puzzle[]>(INITIAL_PUZZLES);
+  const [completedPuzzleIds, setCompletedPuzzleIds] = useState<string[]>(['puz-1']);
   const [settings, setSettings] = useState<AcademySettings>({
     academyName: 'Coimbatore Chess Centre',
     domain: 'coimbatorechesscentre.com',
@@ -286,6 +295,36 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
     return code;
   };
 
+  const addPuzzles = async (items: Array<Omit<Puzzle, 'id' | 'created_at'>>) => {
+    if (items.length === 0) return 0;
+    const now = new Date().toISOString();
+    const created: Puzzle[] = items.map((item) => ({
+      ...item,
+      id: uid('puz'),
+      created_at: now,
+    }));
+
+    // Persist to Supabase if configured (graceful fallback to local Demo Mode state)
+    if (isSupabaseConfigured && supabase) {
+      await supabase.from('puzzles').insert(
+        items.map((item) => ({
+          title: item.title,
+          fen: item.fen,
+          solution_moves: item.solution_moves,
+          theme: item.theme,
+          difficulty: item.difficulty,
+        })),
+      );
+    }
+
+    setPuzzles((prev) => [...created, ...prev]);
+    return created.length;
+  };
+
+  const markPuzzleCompleted = (puzzleId: string) => {
+    setCompletedPuzzleIds((prev) => (prev.includes(puzzleId) ? prev : [...prev, puzzleId]));
+  };
+
   const updateSettings = (partial: Partial<AcademySettings>) => {
     setSettings((prev) => ({ ...prev, ...partial }));
   };
@@ -301,6 +340,8 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         payments,
         homework,
         leads,
+        puzzles,
+        completedPuzzleIds,
         settings,
         addStudent,
         updateStudentStatus,
@@ -317,6 +358,8 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         addLead,
         updateLeadStage,
         convertLeadToStudent,
+        addPuzzles,
+        markPuzzleCompleted,
         updateSettings,
       }}
     >

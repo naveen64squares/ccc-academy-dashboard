@@ -10,6 +10,7 @@ import type {
   Lead,
   Payment,
   Profile,
+  Puzzle,
   Student,
   StudentStatus,
 } from '../types/database';
@@ -1290,4 +1291,62 @@ export const CLASS_TYPE_DISTRIBUTION = [
   { name: 'Online Group of 8', count: 90, color: '#d4941a' },
   { name: 'Online Group of 4', count: 60, color: '#0d9488' },
   { name: 'Private 1-on-1', count: 60, color: '#3b82f6' },
+];
+
+// Verified chess positions with 100% legal SAN solution sequences
+export const INITIAL_PUZZLES: Puzzle[] = [
+  {
+    id: 'puz-1',
+    title: 'Back-Rank Mate in 1',
+    fen: '6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1',
+    solution_moves: ['Rd8#'],
+    theme: 'Checkmate',
+    difficulty: 'Beginner',
+    created_at: '2026-12-10T10:00:00Z',
+  },
+  {
+    id: 'puz-2',
+    title: 'Back-Rank Deflection (Mate in 2)',
+    fen: '3qr1k1/5ppp/8/8/8/8/4QPPP/4R1K1 w - - 0 1',
+    solution_moves: ['Qxe8+', 'Qxe8', 'Rxe8#'],
+    theme: 'Checkmate',
+    difficulty: 'Intermediate',
+    created_at: '2026-12-11T10:00:00Z',
+  },
+  {
+    id: 'puz-3',
+    title: 'Royal Knight Fork',
+    fen: '2q1k3/8/8/5N2/8/8/8/4K3 w - - 0 1',
+    solution_moves: ['Nd6+', 'Kd7', 'Nxc8'],
+    theme: 'Tactics',
+    difficulty: 'Beginner',
+    created_at: '2026-12-12T10:00:00Z',
+  },
+  {
+    id: 'puz-4',
+    title: 'Smothered Mate Pattern',
+    fen: '6rk/6pp/7N/8/8/8/5PPP/6K1 w - - 0 1',
+    solution_moves: ['Nf7#'],
+    theme: 'Checkmate',
+    difficulty: 'Intermediate',
+    created_at: '2026-12-13T10:00:00Z',
+  },
+  {
+    id: 'puz-5',
+    title: 'Pin Wins the Queen',
+    fen: '4k3/4q3/8/8/8/8/3QR3/4K3 w - - 0 1',
+    solution_moves: ['Rxe7+', 'Kxe7'],
+    theme: 'Tactics',
+    difficulty: 'Beginner',
+    created_at: '2026-12-14T10:00:00Z',
+  },
+  {
+    id: 'puz-6',
+    title: 'King & Pawn Opposition Entry',
+    fen: '8/8/8/8/3k4/8/3PK3/8 w - - 0 1',
+    solution_moves: ['Kf3', 'Ke5', 'Ke3'],
+    theme: 'Endgame',
+    difficulty: 'Advanced',
+    created_at: '2026-12-15T10:00:00Z',
+  },
 ];

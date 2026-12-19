@@ -7,6 +7,7 @@ import {
   LayoutDashboard,
   LogOut,
   Settings,
+  Swords,
   Target,
   Users,
   X,
@@ -25,6 +26,7 @@ const NAV_ICONS: Record<NavSectionKey, typeof LayoutDashboard> = {
   attendance: CheckSquare,
   payments: CreditCard,
   homework: BookOpen,
+  training: Swords,
   leads: Target,
   settings: Settings,
 };

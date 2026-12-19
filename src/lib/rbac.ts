@@ -8,6 +8,7 @@ export type NavSectionKey =
   | 'attendance'
   | 'payments'
   | 'homework'
+  | 'training'
   | 'leads'
   | 'settings';
 
@@ -26,6 +27,7 @@ export const ROUTE_PERMISSIONS: RoutePermission[] = [
   { path: '/attendance', key: 'attendance', label: 'Attendance', roles: ['master_admin', 'coach', 'student'] },
   { path: '/payments', key: 'payments', label: 'Payments & Fees', roles: ['master_admin', 'student'] },
   { path: '/homework', key: 'homework', label: 'Homework', roles: ['master_admin', 'coach', 'student'] },
+  { path: '/training', key: 'training', label: 'Chess Training', roles: ['master_admin', 'coach', 'student'] },
   { path: '/leads', key: 'leads', label: 'Leads CRM', roles: ['master_admin'] },
   { path: '/settings', key: 'settings', label: 'Settings', roles: ['master_admin', 'coach', 'student'] },
 ];

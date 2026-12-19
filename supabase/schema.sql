@@ -591,6 +591,47 @@ create policy "leads_admin_all" on public.leads
 create policy "leads_coach_trial_select" on public.leads
   for select using (assigned_coach_id = public.current_coach_id());
 
+-- 3.11 Training Puzzles & Endgames (bulk CSV / PGN upload)
+create table if not exists public.puzzles (
+  id uuid primary key default gen_random_uuid(),
+  title text not null,
+  fen text not null,
+  solution_moves text[] not null default '{}', -- ordered SAN moves, e.g. ARRAY['Rd7+','Kd8','Rxa7']
+  theme text not null default 'Tactics',
+  difficulty text not null default 'Intermediate' check (difficulty in ('Beginner', 'Intermediate', 'Advanced')),
+  created_by uuid references public.profiles (id) on delete set null,
+  active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.puzzle_attempts (
+  id uuid primary key default gen_random_uuid(),
+  puzzle_id uuid not null references public.puzzles (id) on delete cascade,
+  student_id uuid not null references public.students (id) on delete cascade,
+  solved boolean not null default false,
+  attempts integer not null default 1 check (attempts >= 1),
+  completed_at timestamptz,
+  unique (puzzle_id, student_id)
+);
+
+-- Enable RLS & policies for puzzles
+alter table public.puzzles enable row level security;
+alter table public.puzzle_attempts enable row level security;
+
+create policy "puzzles_read_authenticated" on public.puzzles
+  for select using (auth.role() = 'authenticated' and active = true);
+
+create policy "puzzles_admin_coach_manage" on public.puzzles
+  for all using (public.is_master_admin() or public.current_user_role() = 'coach')
+  with check (public.is_master_admin() or public.current_user_role() = 'coach');
+
+create policy "puzzle_attempts_admin_coach_select" on public.puzzle_attempts
+  for select using (public.is_master_admin() or public.current_user_role() = 'coach');
+
+create policy "puzzle_attempts_student_self" on public.puzzle_attempts
+  for all using (student_id = public.current_student_id())
+  with check (student_id = public.current_student_id());
+
 -- 9. SEED DEFAULT FEE PLANS (Idempotent)
 insert into public.fee_plans (name, description, class_type, classes_included, duration_days, amount, currency, inr_equivalent)
 values

@@ -13,6 +13,7 @@ import { LoginPage } from './pages/LoginPage';
 import { PaymentsPage } from './pages/PaymentsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { StudentsPage } from './pages/StudentsPage';
+import { TrainingPage } from './pages/TrainingPage';
 
 function ProtectedRoute({
   permission,
@@ -108,6 +109,14 @@ function AppRoutes() {
           element={
             <ProtectedRoute permission="homework">
               <HomeworkPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="training"
+          element={
+            <ProtectedRoute permission="training">
+              <TrainingPage />
             </ProtectedRoute>
           }
         />

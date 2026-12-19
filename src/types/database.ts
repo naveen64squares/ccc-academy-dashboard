@@ -172,6 +172,18 @@ export interface HomeworkSubmission {
   reviewed_at?: string | null;
 }
 
+export type PuzzleDifficulty = 'Beginner' | 'Intermediate' | 'Advanced';
+
+export interface Puzzle {
+  id: string;
+  title: string;
+  fen: string;
+  solution_moves: string[];
+  theme: string;
+  difficulty: PuzzleDifficulty;
+  created_at: string;
+}
+
 export interface Lead {
   id: string;
   parent_name: string;
