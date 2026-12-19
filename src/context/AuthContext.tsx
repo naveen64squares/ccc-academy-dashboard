@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { DEMO_PROFILES } from '../data/mockData';
+import { DEMO_ADMIN_ACCOUNTS, DEMO_PROFILES } from '../data/mockData';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import type { Profile, UserRole } from '../types/database';
 
@@ -10,7 +10,8 @@ interface AuthContextValue {
   supabaseReady: boolean;
   setDemoMode: (enabled: boolean) => void;
   loginWithEmail: (email: string, password: string) => Promise<{ error: string | null }>;
-  loginAsDemoRole: (role: UserRole) => void;
+  loginWithGoogle: () => Promise<{ error: string | null; demoNotice?: string }>;
+  loginAsDemoRole: (role: UserRole, adminKey?: keyof typeof DEMO_ADMIN_ACCOUNTS) => void;
   logout: () => Promise<void>;
 }
 
@@ -18,6 +19,12 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 const STORAGE_DEMO_KEY = 'ccc_demo_mode';
 const STORAGE_USER_KEY = 'ccc_demo_role';
+const STORAGE_PROFILE_KEY = 'ccc_demo_profile';
+
+const ADMIN_EMAIL_MAP: Record<string, Profile> = {
+  'coimbatorechesscentre@gmail.com': DEMO_ADMIN_ACCOUNTS.dhanasekar,
+  'naveen64squares@gmail.com': DEMO_ADMIN_ACCOUNTS.naveenkumar,
+};
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isDemoMode, setIsDemoMode] = useState<boolean>(() => {
@@ -27,6 +34,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   });
 
   const [user, setUser] = useState<Profile | null>(() => {
+    const savedProfile = localStorage.getItem(STORAGE_PROFILE_KEY);
+    if (!isSupabaseConfigured && savedProfile) {
+      try {
+        return JSON.parse(savedProfile) as Profile;
+      } catch {
+        // fallback below
+      }
+    }
     const savedRole = localStorage.getItem(STORAGE_USER_KEY) as UserRole | null;
     if (!isSupabaseConfigured && savedRole && DEMO_PROFILES[savedRole]) {
       return DEMO_PROFILES[savedRole];
@@ -67,15 +82,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (profile) {
           setUser(profile as Profile);
         } else {
-          setUser({
-            id: sessionUser.id,
-            email: sessionUser.email ?? '',
-            full_name: sessionUser.user_metadata?.full_name ?? sessionUser.email ?? 'Member',
-            role: (sessionUser.user_metadata?.role as UserRole) ?? 'student',
-            timezone: 'Asia/Kolkata',
-            is_active: true,
-            created_at: new Date().toISOString(),
-          });
+          const emailLower = (sessionUser.email ?? '').toLowerCase();
+          const mappedAdmin = ADMIN_EMAIL_MAP[emailLower];
+          setUser(
+            mappedAdmin ?? {
+              id: sessionUser.id,
+              email: sessionUser.email ?? '',
+              full_name: sessionUser.user_metadata?.full_name ?? sessionUser.email ?? 'Member',
+              role: (sessionUser.user_metadata?.role as UserRole) ?? 'student',
+              timezone: 'Asia/Kolkata',
+              is_active: true,
+              created_at: new Date().toISOString(),
+            },
+          );
         }
         setLoading(false);
       })
@@ -109,12 +128,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (isDemoMode || !supabase) {
+      if (ADMIN_EMAIL_MAP[cleanEmail]) {
+        const adminProfile = ADMIN_EMAIL_MAP[cleanEmail];
+        setUser(adminProfile);
+        localStorage.setItem(STORAGE_USER_KEY, 'master_admin');
+        localStorage.setItem(STORAGE_PROFILE_KEY, JSON.stringify(adminProfile));
+        return { error: null };
+      }
+
       let role: UserRole = 'student';
       if (cleanEmail.includes('admin')) role = 'master_admin';
       else if (cleanEmail.includes('coach') || cleanEmail.includes('karthik')) role = 'coach';
       const demoUser = { ...DEMO_PROFILES[role], email: cleanEmail };
       setUser(demoUser);
       localStorage.setItem(STORAGE_USER_KEY, role);
+      localStorage.setItem(STORAGE_PROFILE_KEY, JSON.stringify(demoUser));
       return { error: null };
     }
 
@@ -133,15 +161,43 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         .single();
       if (profile) {
         setUser(profile as Profile);
+      } else if (ADMIN_EMAIL_MAP[cleanEmail]) {
+        setUser(ADMIN_EMAIL_MAP[cleanEmail]);
       }
     }
     return { error: null };
   };
 
-  const loginAsDemoRole = (role: UserRole) => {
+  const loginWithGoogle = async () => {
+    if (isDemoMode || !supabase) {
+      return {
+        error: null,
+        demoNotice:
+          'Google Sign-In activates automatically once Supabase Auth credentials are connected in .env.local. In Demo Mode, please sign in with email & password or use the Quick Role Switcher below.',
+      };
+    }
+
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: window.location.origin,
+      },
+    });
+    if (error) {
+      return { error: error.message };
+    }
+    return { error: null };
+  };
+
+  const loginAsDemoRole = (role: UserRole, adminKey?: keyof typeof DEMO_ADMIN_ACCOUNTS) => {
     setIsDemoMode(true);
-    setUser(DEMO_PROFILES[role]);
+    const selectedProfile =
+      role === 'master_admin' && adminKey
+        ? DEMO_ADMIN_ACCOUNTS[adminKey]
+        : DEMO_PROFILES[role];
+    setUser(selectedProfile);
     localStorage.setItem(STORAGE_USER_KEY, role);
+    localStorage.setItem(STORAGE_PROFILE_KEY, JSON.stringify(selectedProfile));
   };
 
   const logout = async () => {
@@ -150,6 +206,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     setUser(null);
     localStorage.removeItem(STORAGE_USER_KEY);
+    localStorage.removeItem(STORAGE_PROFILE_KEY);
   };
 
   return (
@@ -161,6 +218,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         supabaseReady: isSupabaseConfigured,
         setDemoMode,
         loginWithEmail,
+        loginWithGoogle,
         loginAsDemoRole,
         logout,
       }}

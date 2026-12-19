@@ -15,17 +15,31 @@ import type {
   StudentStatus,
 } from '../types/database';
 
-export const DEMO_PROFILES: Record<'master_admin' | 'coach' | 'student', Profile> = {
-  master_admin: {
+export const DEMO_ADMIN_ACCOUNTS = {
+  dhanasekar: {
     id: '00000000-0000-0000-0000-000000000001',
-    email: 'admin@coimbatorechesscentre.com',
-    full_name: 'Suresh Natarajan',
-    role: 'master_admin',
+    email: 'coimbatorechesscentre@gmail.com',
+    full_name: 'Dhanasekar',
+    role: 'master_admin' as const,
     phone: '+91 98422 10420',
     timezone: 'Asia/Kolkata',
     is_active: true,
     created_at: '2024-01-10T09:00:00Z',
   },
+  naveenkumar: {
+    id: '00000000-0000-0000-0000-000000000004',
+    email: 'naveen64squares@gmail.com',
+    full_name: 'Naveenkumar',
+    role: 'master_admin' as const,
+    phone: '+91 98422 10421',
+    timezone: 'Asia/Kolkata',
+    is_active: true,
+    created_at: '2024-01-12T09:00:00Z',
+  },
+};
+
+export const DEMO_PROFILES: Record<'master_admin' | 'coach' | 'student', Profile> = {
+  master_admin: DEMO_ADMIN_ACCOUNTS.dhanasekar,
   coach: {
     id: '00000000-0000-0000-0000-000000000002',
     email: 'karthik@coimbatorechesscentre.com',
