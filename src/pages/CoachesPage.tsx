@@ -1,18 +1,47 @@
 import { useMemo, useState } from 'react';
-import { Award, Globe2, IndianRupee, Mail, Plus, Search, ShieldCheck, Wallet } from 'lucide-react';
+import {
+  AlertTriangle,
+  Award,
+  CheckCircle2,
+  Globe2,
+  IndianRupee,
+  Mail,
+  Plus,
+  Search,
+  ShieldCheck,
+  Trash2,
+  Wallet,
+} from 'lucide-react';
 import { Modal } from '../components/Modal';
 import { StatCard } from '../components/StatCard';
 import { StatusBadge } from '../components/StatusBadge';
 import { useAcademyData } from '../context/AcademyDataContext';
+import { useAuth } from '../context/AuthContext';
 import { formatCurrency, formatInitials } from '../lib/format';
 import type { Coach, CurrencyCode, RateType } from '../types/database';
 
+const AUTHORIZED_ADMIN_EMAILS = [
+  'coimbatorechesscentre@gmail.com',
+  'naveen64squares@gmail.com',
+];
+
 export function CoachesPage() {
-  const { coaches, students, batches, attendance, addCoach, toggleCoachActive } = useAcademyData();
+  const { user } = useAuth();
+  const { coaches, students, batches, attendance, addCoach, toggleCoachActive, deleteCoach } =
+    useAcademyData();
   const [showAdd, setShowAdd] = useState(false);
   const [search, setSearch] = useState('');
   const [selectedPayrollCoach, setSelectedPayrollCoach] = useState<Coach | null>(null);
+  const [coachToDelete, setCoachToDelete] = useState<Coach | null>(null);
+  const [reassignCoachId, setReassignCoachId] = useState<string>('');
+  const [deleting, setDeleting] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
   const [payrollMonth, setPayrollMonth] = useState('2026-12');
+
+  const canDeleteCoach = Boolean(
+    user?.role === 'master_admin' &&
+      AUTHORIZED_ADMIN_EMAILS.includes(user.email.trim().toLowerCase()),
+  );
 
   const [form, setForm] = useState({
     name: '',
@@ -95,6 +124,27 @@ export function CoachesPage() {
     ? coachPayrollRows.find((r) => r.coach.id === selectedPayrollCoach.id)
     : null;
 
+  const deleteTargetRow = coachToDelete
+    ? coachPayrollRows.find((r) => r.coach.id === coachToDelete.id)
+    : null;
+
+  const handleConfirmDelete = async () => {
+    if (!coachToDelete || !canDeleteCoach) return;
+    setDeleting(true);
+    const coachName = `${coachToDelete.title ? coachToDelete.title + ' ' : ''}${coachToDelete.name}`;
+    const targetCoach = reassignCoachId ? coaches.find((c) => c.id === reassignCoachId) : null;
+    await deleteCoach(coachToDelete.id, reassignCoachId || undefined);
+    setDeleting(false);
+    setCoachToDelete(null);
+    setReassignCoachId('');
+    setToast(
+      targetCoach
+        ? `Deleted ${coachName}. Assigned students & batches reassigned to ${targetCoach.title ? targetCoach.title + ' ' : ''}${targetCoach.name}.`
+        : `Deleted ${coachName}. Affected students & batches were left unassigned.`,
+    );
+    setTimeout(() => setToast(null), 5000);
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -119,6 +169,13 @@ export function CoachesPage() {
           </button>
         </div>
       </div>
+
+      {toast && (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+          {toast}
+        </div>
+      )}
 
       {/* Summary KPIs */}
       <div className="grid gap-4 sm:grid-cols-3">
@@ -240,7 +297,7 @@ export function CoachesPage() {
                 </div>
               </div>
 
-              <div className="flex items-center justify-between border-t border-slate-100 pt-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs">
                 <button
                   type="button"
                   onClick={() => setSelectedPayrollCoach(coach)}
@@ -248,14 +305,30 @@ export function CoachesPage() {
                 >
                   Session Logs ({presentSessions})
                 </button>
-                <button
-                  type="button"
-                  onClick={() => toggleCoachActive(coach.id)}
-                  className="inline-flex items-center gap-1 font-semibold text-navy-700 hover:text-gold-700"
-                >
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  {coach.active ? 'Deactivate' : 'Activate'}
-                </button>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => toggleCoachActive(coach.id)}
+                    className="inline-flex items-center gap-1 font-semibold text-navy-700 hover:text-gold-700"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    {coach.active ? 'Deactivate' : 'Activate'}
+                  </button>
+                  {canDeleteCoach && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCoachToDelete(coach);
+                        setReassignCoachId('');
+                      }}
+                      title="Delete Coach"
+                      className="inline-flex items-center gap-1 font-medium text-slate-400 transition-colors hover:text-rose-600"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Delete Coach
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           );
@@ -330,6 +403,100 @@ export function CoachesPage() {
                 </table>
               </div>
             )}
+          </div>
+        )}
+      </Modal>
+
+      {/* Safe Delete Coach Confirmation Modal */}
+      <Modal
+        open={Boolean(coachToDelete)}
+        onClose={() => {
+          if (!deleting) {
+            setCoachToDelete(null);
+            setReassignCoachId('');
+          }
+        }}
+        title="Permanently Delete Coach"
+        subtitle={
+          coachToDelete
+            ? `${coachToDelete.title ? coachToDelete.title + ' ' : ''}${coachToDelete.name}`
+            : ''
+        }
+      >
+        {coachToDelete && (
+          <div className="space-y-4 text-sm">
+            <div className="flex items-start gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-900">
+              <AlertTriangle className="h-5 w-5 shrink-0 text-rose-600 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-semibold">
+                  This will permanently remove the coach profile and update payroll totals.
+                </p>
+                <p className="text-rose-800">
+                  Historical attendance, payment, and homework records will be preserved safely
+                  with <code>ON DELETE SET NULL</code>.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-4 text-xs">
+              <div>
+                <p className="text-[10px] font-semibold uppercase text-slate-400">Assigned Students</p>
+                <p className="mt-1 text-lg font-bold text-navy-900">
+                  {deleteTargetRow?.assignedStudents ?? 0}
+                </p>
+              </div>
+              <div>
+                <p className="text-[10px] font-semibold uppercase text-slate-400">Assigned Batches</p>
+                <p className="mt-1 text-lg font-bold text-navy-900">
+                  {deleteTargetRow?.batchCount ?? 0}
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="reassign-coach" className="label-text">
+                Reassign assigned students to:
+              </label>
+              <select
+                id="reassign-coach"
+                value={reassignCoachId}
+                onChange={(e) => setReassignCoachId(e.target.value)}
+                className="input-field"
+              >
+                <option value="">Leave unassigned</option>
+                {coaches
+                  .filter((c) => c.active && c.id !== coachToDelete.id)
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.title ? `${c.title} ` : ''}
+                      {c.name}
+                    </option>
+                  ))}
+              </select>
+            </div>
+
+            <div className="flex justify-end gap-2.5 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => {
+                  setCoachToDelete(null);
+                  setReassignCoachId('');
+                }}
+                className="btn-secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void handleConfirmDelete()}
+                className="inline-flex items-center justify-center gap-2 rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-rose-700 focus:outline-none focus:ring-2 focus:ring-rose-500/40 disabled:opacity-50"
+              >
+                <Trash2 className="h-4 w-4" />
+                {deleting ? 'Deleting…' : 'Permanently Delete Coach'}
+              </button>
+            </div>
           </div>
         )}
       </Modal>

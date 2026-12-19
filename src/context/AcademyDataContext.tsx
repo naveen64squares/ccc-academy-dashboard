@@ -52,6 +52,7 @@ interface AcademyDataContextValue {
   adjustStudentBalance: (id: string, delta: number) => void;
   addCoach: (coach: Omit<Coach, 'id' | 'created_at'>) => void;
   toggleCoachActive: (id: string) => void;
+  deleteCoach: (coachId: string, reassignToCoachId?: string) => Promise<void>;
   addBatch: (batch: Omit<Batch, 'id' | 'enrolled_count'>) => void;
   logAttendance: (entry: Omit<AttendanceLog, 'id' | 'created_at'>) => void;
   logBulkAttendance: (entries: Array<Omit<AttendanceLog, 'id' | 'created_at'>>) => void;
@@ -121,6 +122,34 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
 
   const toggleCoachActive = (id: string) => {
     setCoaches((prev) => prev.map((c) => (c.id === id ? { ...c, active: !c.active } : c)));
+  };
+
+  const deleteCoach = async (coachId: string, reassignToCoachId?: string) => {
+    const nextCoachId = reassignToCoachId && reassignToCoachId.trim() ? reassignToCoachId.trim() : null;
+
+    // Persist to Supabase if live backend is configured (FKs use ON DELETE SET NULL)
+    if (isSupabaseConfigured && supabase) {
+      if (nextCoachId) {
+        await Promise.all([
+          supabase.from('students').update({ assigned_coach_id: nextCoachId }).eq('assigned_coach_id', coachId),
+          supabase.from('batches').update({ coach_id: nextCoachId }).eq('coach_id', coachId),
+          supabase.from('leads').update({ assigned_coach_id: nextCoachId }).eq('assigned_coach_id', coachId),
+        ]);
+      }
+      await supabase.from('coaches').delete().eq('id', coachId);
+    }
+
+    // Immediately sync local state for coach grid, active counts, rosters, and payroll totals
+    setStudents((prev) =>
+      prev.map((s) => (s.assigned_coach_id === coachId ? { ...s, assigned_coach_id: nextCoachId } : s)),
+    );
+    setBatches((prev) =>
+      prev.map((b) => (b.coach_id === coachId ? { ...b, coach_id: nextCoachId } : b)),
+    );
+    setLeads((prev) =>
+      prev.map((l) => (l.assigned_coach_id === coachId ? { ...l, assigned_coach_id: nextCoachId } : l)),
+    );
+    setCoaches((prev) => prev.filter((c) => c.id !== coachId));
   };
 
   const addBatch = (batch: Omit<Batch, 'id' | 'enrolled_count'>) => {
@@ -348,6 +377,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         adjustStudentBalance,
         addCoach,
         toggleCoachActive,
+        deleteCoach,
         addBatch,
         logAttendance,
         logBulkAttendance,
