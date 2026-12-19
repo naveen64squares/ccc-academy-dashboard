@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
   INITIAL_ATTENDANCE,
   INITIAL_BATCHES,
@@ -12,6 +12,7 @@ import {
 } from '../data/mockData';
 import { CURRENCY_TO_INR } from '../lib/format';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { useAuth } from './AuthContext';
 import type {
   AttendanceLog,
   Batch,
@@ -47,12 +48,16 @@ interface AcademyDataContextValue {
   puzzles: Puzzle[];
   completedPuzzleIds: string[];
   settings: AcademySettings;
+  isLiveMode: boolean;
+  loadingCoaches: boolean;
+  coachesError: string | null;
+  refreshCoaches: () => Promise<void>;
   addStudent: (student: Omit<Student, 'id' | 'student_code'>) => void;
   updateStudentStatus: (id: string, status: Student['status']) => void;
   adjustStudentBalance: (id: string, delta: number) => void;
-  addCoach: (coach: Omit<Coach, 'id' | 'created_at'>) => void;
-  toggleCoachActive: (id: string) => void;
-  deleteCoach: (coachId: string, reassignToCoachId?: string) => Promise<void>;
+  addCoach: (coach: Omit<Coach, 'id' | 'created_at'>) => Promise<{ error: string | null }>;
+  toggleCoachActive: (id: string) => Promise<{ error: string | null }>;
+  deleteCoach: (coachId: string, reassignToCoachId?: string) => Promise<{ error: string | null }>;
   addBatch: (batch: Omit<Batch, 'id' | 'enrolled_count'>) => void;
   logAttendance: (entry: Omit<AttendanceLog, 'id' | 'created_at'>) => void;
   logBulkAttendance: (entries: Array<Omit<AttendanceLog, 'id' | 'created_at'>>) => void;
@@ -82,16 +87,27 @@ function uid(prefix: string) {
 }
 
 export function AcademyDataProvider({ children }: { children: React.ReactNode }) {
-  const [students, setStudents] = useState<Student[]>(INITIAL_STUDENTS);
-  const [coaches, setCoaches] = useState<Coach[]>(INITIAL_COACHES);
-  const [batches, setBatches] = useState<Batch[]>(INITIAL_BATCHES);
-  const [feePlans] = useState<FeePlan[]>(INITIAL_FEE_PLANS);
-  const [attendance, setAttendance] = useState<AttendanceLog[]>(INITIAL_ATTENDANCE);
-  const [payments, setPayments] = useState<Payment[]>(INITIAL_PAYMENTS);
-  const [homework, setHomework] = useState<HomeworkSubmission[]>(INITIAL_HOMEWORK);
-  const [leads, setLeads] = useState<Lead[]>(INITIAL_LEADS);
-  const [puzzles, setPuzzles] = useState<Puzzle[]>(INITIAL_PUZZLES);
-  const [completedPuzzleIds, setCompletedPuzzleIds] = useState<string[]>(['puz-1']);
+  const { isDemoMode, user } = useAuth();
+  const isLiveMode = !isDemoMode && isSupabaseConfigured && Boolean(supabase);
+
+  const [students, setStudents] = useState<Student[]>(() => (isLiveMode ? [] : INITIAL_STUDENTS));
+  const [coaches, setCoaches] = useState<Coach[]>(() => (isLiveMode ? [] : INITIAL_COACHES));
+  const [batches, setBatches] = useState<Batch[]>(() => (isLiveMode ? [] : INITIAL_BATCHES));
+  const [feePlans, setFeePlans] = useState<FeePlan[]>(() => (isLiveMode ? [] : INITIAL_FEE_PLANS));
+  const [attendance, setAttendance] = useState<AttendanceLog[]>(() =>
+    isLiveMode ? [] : INITIAL_ATTENDANCE,
+  );
+  const [payments, setPayments] = useState<Payment[]>(() => (isLiveMode ? [] : INITIAL_PAYMENTS));
+  const [homework, setHomework] = useState<HomeworkSubmission[]>(() =>
+    isLiveMode ? [] : INITIAL_HOMEWORK,
+  );
+  const [leads, setLeads] = useState<Lead[]>(() => (isLiveMode ? [] : INITIAL_LEADS));
+  const [puzzles, setPuzzles] = useState<Puzzle[]>(() => (isLiveMode ? [] : INITIAL_PUZZLES));
+  const [completedPuzzleIds, setCompletedPuzzleIds] = useState<string[]>(() =>
+    isLiveMode ? [] : ['puz-1'],
+  );
+  const [loadingCoaches, setLoadingCoaches] = useState<boolean>(false);
+  const [coachesError, setCoachesError] = useState<string | null>(null);
   const [settings, setSettings] = useState<AcademySettings>({
     academyName: 'Coimbatore Chess Centre',
     domain: 'coimbatorechesscentre.com',
@@ -100,6 +116,122 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
     baseCurrency: 'INR',
     lowBalanceThreshold: 2,
   });
+
+  const refreshCoaches = useCallback(async () => {
+    const client = supabase;
+    if (!isLiveMode || !client) {
+      setCoaches(INITIAL_COACHES);
+      setCoachesError(null);
+      return;
+    }
+
+    setLoadingCoaches(true);
+    setCoachesError(null);
+    const { data, error } = await client
+      .from('coaches')
+      .select('*')
+      .order('created_at', { ascending: false });
+    setLoadingCoaches(false);
+
+    if (error) {
+      // Never fall back to mock data when Supabase Live returns an error
+      setCoachesError(error.message);
+      setCoaches([]);
+      return;
+    }
+    setCoaches((data as Coach[]) ?? []);
+  }, [isLiveMode]);
+
+  useEffect(() => {
+    const client = supabase;
+    if (!isLiveMode || !client) {
+      setStudents(INITIAL_STUDENTS);
+      setCoaches(INITIAL_COACHES);
+      setBatches(INITIAL_BATCHES);
+      setFeePlans(INITIAL_FEE_PLANS);
+      setAttendance(INITIAL_ATTENDANCE);
+      setPayments(INITIAL_PAYMENTS);
+      setHomework(INITIAL_HOMEWORK);
+      setLeads(INITIAL_LEADS);
+      setPuzzles(INITIAL_PUZZLES);
+      setCompletedPuzzleIds(['puz-1']);
+      setCoachesError(null);
+      setLoadingCoaches(false);
+      return;
+    }
+
+    if (!user) {
+      setStudents([]);
+      setCoaches([]);
+      setBatches([]);
+      setFeePlans([]);
+      setAttendance([]);
+      setPayments([]);
+      setHomework([]);
+      setLeads([]);
+      setPuzzles([]);
+      setCompletedPuzzleIds([]);
+      return;
+    }
+
+    let active = true;
+    const loadAllFromSupabase = async () => {
+      setLoadingCoaches(true);
+      setCoachesError(null);
+
+      const [
+        coachesRes,
+        studentsRes,
+        batchesRes,
+        feePlansRes,
+        attendanceRes,
+        paymentsRes,
+        homeworkRes,
+        leadsRes,
+        puzzlesRes,
+      ] = await Promise.all([
+        client.from('coaches').select('*').order('created_at', { ascending: false }),
+        client.from('students').select('*').order('created_at', { ascending: false }),
+        client.from('batches').select('*').order('created_at', { ascending: false }),
+        client.from('fee_plans').select('*').order('name', { ascending: true }),
+        client.from('attendance_logs').select('*').order('session_date', { ascending: false }),
+        client.from('payments').select('*').order('created_at', { ascending: false }),
+        client.from('homework_submissions').select('*').order('submitted_at', { ascending: false }),
+        client.from('leads').select('*').order('created_at', { ascending: false }),
+        client.from('puzzles').select('*').order('created_at', { ascending: false }),
+      ]);
+
+      if (!active) return;
+
+      setLoadingCoaches(false);
+      if (coachesRes.error) {
+        setCoachesError(coachesRes.error.message);
+        setCoaches([]);
+      } else {
+        setCoaches((coachesRes.data as Coach[]) ?? []);
+      }
+
+      setStudents((studentsRes.data as Student[]) ?? []);
+      setBatches(
+        ((batchesRes.data as Array<Omit<Batch, 'enrolled_count'>>) ?? []).map((b) => ({
+          ...b,
+          enrolled_count: 0,
+        })),
+      );
+      setFeePlans((feePlansRes.data as FeePlan[]) ?? []);
+      setAttendance((attendanceRes.data as AttendanceLog[]) ?? []);
+      setPayments((paymentsRes.data as Payment[]) ?? []);
+      setHomework((homeworkRes.data as HomeworkSubmission[]) ?? []);
+      setLeads((leadsRes.data as Lead[]) ?? []);
+      setPuzzles((puzzlesRes.data as Puzzle[]) ?? []);
+    };
+
+    void loadAllFromSupabase();
+
+    return () => {
+      active = false;
+    };
+  }, [isLiveMode, user?.id]);
 
   const addStudent = (student: Omit<Student, 'id' | 'student_code'>) => {
     const code = `CCC-2026-${String(students.length + 1).padStart(3, '0')}`;
@@ -116,40 +248,126 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
     );
   };
 
-  const addCoach = (coach: Omit<Coach, 'id' | 'created_at'>) => {
-    setCoaches((prev) => [{ ...coach, id: uid('coach'), created_at: new Date().toISOString() }, ...prev]);
-  };
-
-  const toggleCoachActive = (id: string) => {
-    setCoaches((prev) => prev.map((c) => (c.id === id ? { ...c, active: !c.active } : c)));
-  };
-
-  const deleteCoach = async (coachId: string, reassignToCoachId?: string) => {
-    const nextCoachId = reassignToCoachId && reassignToCoachId.trim() ? reassignToCoachId.trim() : null;
-
-    // Persist to Supabase if live backend is configured (FKs use ON DELETE SET NULL)
-    if (isSupabaseConfigured && supabase) {
-      if (nextCoachId) {
-        await Promise.all([
-          supabase.from('students').update({ assigned_coach_id: nextCoachId }).eq('assigned_coach_id', coachId),
-          supabase.from('batches').update({ coach_id: nextCoachId }).eq('coach_id', coachId),
-          supabase.from('leads').update({ assigned_coach_id: nextCoachId }).eq('assigned_coach_id', coachId),
-        ]);
+  const addCoach = async (
+    coach: Omit<Coach, 'id' | 'created_at'>,
+  ): Promise<{ error: string | null }> => {
+    const client = supabase;
+    if (isLiveMode && client) {
+      const { error } = await client.from('coaches').insert([
+        {
+          name: coach.name,
+          title: coach.title,
+          email: coach.email,
+          phone: coach.phone ?? null,
+          fide_rating: coach.fide_rating ?? null,
+          specialization: coach.specialization,
+          timezone: coach.timezone,
+          rate_type: coach.rate_type,
+          hourly_or_monthly_rate: coach.hourly_or_monthly_rate,
+          currency: coach.currency,
+          max_students: coach.max_students,
+          active: coach.active,
+        },
+      ]);
+      if (error) {
+        return { error: error.message };
       }
-      await supabase.from('coaches').delete().eq('id', coachId);
+      await refreshCoaches();
+      return { error: null };
     }
 
-    // Immediately sync local state for coach grid, active counts, rosters, and payroll totals
+    setCoaches((prev) => [{ ...coach, id: uid('coach'), created_at: new Date().toISOString() }, ...prev]);
+    return { error: null };
+  };
+
+  const toggleCoachActive = async (id: string): Promise<{ error: string | null }> => {
+    const target = coaches.find((c) => c.id === id);
+    if (!target) return { error: 'Coach not found.' };
+
+    const client = supabase;
+    if (isLiveMode && client) {
+      const { error } = await client
+        .from('coaches')
+        .update({ active: !target.active })
+        .eq('id', id);
+      if (error) {
+        return { error: error.message };
+      }
+      await refreshCoaches();
+      return { error: null };
+    }
+
+    setCoaches((prev) => prev.map((c) => (c.id === id ? { ...c, active: !c.active } : c)));
+    return { error: null };
+  };
+
+  const deleteCoach = async (
+    coachId: string,
+    reassignToCoachId?: string,
+  ): Promise<{ error: string | null }> => {
+    const nextCoachId =
+      reassignToCoachId && reassignToCoachId.trim() ? reassignToCoachId.trim() : null;
+
+    const client = supabase;
+    if (isLiveMode && client) {
+      if (nextCoachId) {
+        const [stuRes, batchRes, leadRes] = await Promise.all([
+          client
+            .from('students')
+            .update({ assigned_coach_id: nextCoachId })
+            .eq('assigned_coach_id', coachId),
+          client.from('batches').update({ coach_id: nextCoachId }).eq('coach_id', coachId),
+          client
+            .from('leads')
+            .update({ assigned_coach_id: nextCoachId })
+            .eq('assigned_coach_id', coachId),
+        ]);
+        const fkErr = stuRes.error ?? batchRes.error ?? leadRes.error;
+        if (fkErr) {
+          return { error: `Failed to reassign records before deleting coach: ${fkErr.message}` };
+        }
+      }
+
+      const { error: deleteError } = await client.from('coaches').delete().eq('id', coachId);
+      if (deleteError) {
+        // Do NOT remove from local React state when Supabase DELETE fails
+        return { error: deleteError.message };
+      }
+
+      // Only update local state and re-fetch after Supabase DELETE succeeds
+      setStudents((prev) =>
+        prev.map((s) =>
+          s.assigned_coach_id === coachId ? { ...s, assigned_coach_id: nextCoachId } : s,
+        ),
+      );
+      setBatches((prev) =>
+        prev.map((b) => (b.coach_id === coachId ? { ...b, coach_id: nextCoachId } : b)),
+      );
+      setLeads((prev) =>
+        prev.map((l) =>
+          l.assigned_coach_id === coachId ? { ...l, assigned_coach_id: nextCoachId } : l,
+        ),
+      );
+      await refreshCoaches();
+      return { error: null };
+    }
+
+    // Demo mode fallback
     setStudents((prev) =>
-      prev.map((s) => (s.assigned_coach_id === coachId ? { ...s, assigned_coach_id: nextCoachId } : s)),
+      prev.map((s) =>
+        s.assigned_coach_id === coachId ? { ...s, assigned_coach_id: nextCoachId } : s,
+      ),
     );
     setBatches((prev) =>
       prev.map((b) => (b.coach_id === coachId ? { ...b, coach_id: nextCoachId } : b)),
     );
     setLeads((prev) =>
-      prev.map((l) => (l.assigned_coach_id === coachId ? { ...l, assigned_coach_id: nextCoachId } : l)),
+      prev.map((l) =>
+        l.assigned_coach_id === coachId ? { ...l, assigned_coach_id: nextCoachId } : l,
+      ),
     );
     setCoaches((prev) => prev.filter((c) => c.id !== coachId));
+    return { error: null };
   };
 
   const addBatch = (batch: Omit<Batch, 'id' | 'enrolled_count'>) => {
@@ -372,6 +590,10 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         puzzles,
         completedPuzzleIds,
         settings,
+        isLiveMode,
+        loadingCoaches,
+        coachesError,
+        refreshCoaches,
         addStudent,
         updateStudentStatus,
         adjustStudentBalance,

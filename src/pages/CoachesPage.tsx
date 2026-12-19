@@ -12,6 +12,7 @@ import {
   Trash2,
   Wallet,
 } from 'lucide-react';
+import { EmptyState } from '../components/EmptyState';
 import { Modal } from '../components/Modal';
 import { StatCard } from '../components/StatCard';
 import { StatusBadge } from '../components/StatusBadge';
@@ -27,14 +28,29 @@ const AUTHORIZED_ADMIN_EMAILS = [
 
 export function CoachesPage() {
   const { user } = useAuth();
-  const { coaches, students, batches, attendance, addCoach, toggleCoachActive, deleteCoach } =
-    useAcademyData();
+  const {
+    coaches,
+    students,
+    batches,
+    attendance,
+    isLiveMode,
+    loadingCoaches,
+    coachesError,
+    refreshCoaches,
+    addCoach,
+    toggleCoachActive,
+    deleteCoach,
+  } = useAcademyData();
   const [showAdd, setShowAdd] = useState(false);
   const [search, setSearch] = useState('');
   const [selectedPayrollCoach, setSelectedPayrollCoach] = useState<Coach | null>(null);
   const [coachToDelete, setCoachToDelete] = useState<Coach | null>(null);
   const [reassignCoachId, setReassignCoachId] = useState<string>('');
+  const [savingCoach, setSavingCoach] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [payrollMonth, setPayrollMonth] = useState('2026-12');
 
@@ -104,16 +120,19 @@ export function CoachesPage() {
   const totalPayroll = coachPayrollRows.reduce((sum, r) => sum + r.estimatedPayout, 0);
   const totalSessionsLogged = coachPayrollRows.reduce((sum, r) => sum + r.presentSessions, 0);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.title.trim()) {
       setTitleError('Please select a coach title.');
       return;
     }
     setTitleError(null);
+    setAddError(null);
+    setSavingCoach(true);
+
     const trimmedRate = form.hourly_or_monthly_rate.trim();
     const parsedRate = trimmedRate === '' ? null : Number(trimmedRate);
-    addCoach({
+    const { error } = await addCoach({
       name: form.name.trim(),
       title: form.title.trim(),
       email: form.email.trim(),
@@ -128,6 +147,13 @@ export function CoachesPage() {
       max_students: Number(form.max_students) || 20,
       active: true,
     });
+    setSavingCoach(false);
+
+    if (error) {
+      setAddError(error);
+      return;
+    }
+
     setShowAdd(false);
     setForm((prev) => ({
       ...prev,
@@ -137,6 +163,16 @@ export function CoachesPage() {
       phone: '',
       hourly_or_monthly_rate: '',
     }));
+    setToast('Coach added and synced.');
+    setTimeout(() => setToast(null), 4000);
+  };
+
+  const handleToggleActive = async (coachId: string) => {
+    setActionError(null);
+    const { error } = await toggleCoachActive(coachId);
+    if (error) {
+      setActionError(`Could not update coach status: ${error}`);
+    }
   };
 
   const selectedPayroll = selectedPayrollCoach
@@ -150,10 +186,17 @@ export function CoachesPage() {
   const handleConfirmDelete = async () => {
     if (!coachToDelete || !canDeleteCoach) return;
     setDeleting(true);
+    setDeleteError(null);
     const coachName = `${coachToDelete.title ? coachToDelete.title + ' ' : ''}${coachToDelete.name}`;
     const targetCoach = reassignCoachId ? coaches.find((c) => c.id === reassignCoachId) : null;
-    await deleteCoach(coachToDelete.id, reassignCoachId || undefined);
+    const { error } = await deleteCoach(coachToDelete.id, reassignCoachId || undefined);
     setDeleting(false);
+
+    if (error) {
+      setDeleteError(`Failed to delete coach from database: ${error}`);
+      return;
+    }
+
     setCoachToDelete(null);
     setReassignCoachId('');
     setToast(
@@ -193,6 +236,24 @@ export function CoachesPage() {
         <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800">
           <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
           {toast}
+        </div>
+      )}
+
+      {(coachesError || actionError) && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-800">
+          <span className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
+            {coachesError || actionError}
+          </span>
+          {coachesError && (
+            <button
+              type="button"
+              onClick={() => void refreshCoaches()}
+              className="rounded-md bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-700 ring-1 ring-rose-200 hover:bg-rose-100"
+            >
+              Retry
+            </button>
+          )}
         </div>
       )}
 
@@ -236,8 +297,25 @@ export function CoachesPage() {
       </div>
 
       {/* Coaches Grid */}
-      <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
-        {filteredRows.map(({ coach, assignedStudents, batchCount, presentSessions, estimatedPayout }) => {
+      {loadingCoaches ? (
+        <div className="card py-12 text-center text-sm text-slate-500">
+          Loading coaches from Supabase…
+        </div>
+      ) : filteredRows.length === 0 ? (
+        <EmptyState
+          icon={Award}
+          title={coaches.length === 0 ? 'No coaches found' : 'No coaches match your search'}
+          description={
+            coaches.length === 0
+              ? isLiveMode
+                ? 'Your Supabase coaches table currently has no records. Click "Add Coach" to add your first coach.'
+                : 'Click "Add Coach" to onboard a coach.'
+              : 'Try clearing or changing your search query.'
+          }
+        />
+      ) : (
+        <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
+          {filteredRows.map(({ coach, assignedStudents, batchCount, presentSessions, estimatedPayout }) => {
           const utilization = Math.min(100, Math.round((assignedStudents / coach.max_students) * 100));
           return (
             <div key={coach.id} className="card p-5 flex flex-col justify-between gap-4">
@@ -332,7 +410,7 @@ export function CoachesPage() {
                 <div className="flex items-center gap-3">
                   <button
                     type="button"
-                    onClick={() => toggleCoachActive(coach.id)}
+                    onClick={() => void handleToggleActive(coach.id)}
                     className="inline-flex items-center gap-1 font-semibold text-navy-700 hover:text-gold-700"
                   >
                     <ShieldCheck className="h-3.5 w-3.5" />
@@ -344,6 +422,7 @@ export function CoachesPage() {
                       onClick={() => {
                         setCoachToDelete(coach);
                         setReassignCoachId('');
+                        setDeleteError(null);
                       }}
                       title="Delete Coach"
                       className="inline-flex items-center gap-1 font-medium text-slate-400 transition-colors hover:text-rose-600"
@@ -357,7 +436,8 @@ export function CoachesPage() {
             </div>
           );
         })}
-      </div>
+        </div>
+      )}
 
       {/* Coach Payroll Detail Modal */}
       <Modal
@@ -440,6 +520,7 @@ export function CoachesPage() {
           if (!deleting) {
             setCoachToDelete(null);
             setReassignCoachId('');
+            setDeleteError(null);
           }
         }}
         title="Permanently Delete Coach"
@@ -501,6 +582,13 @@ export function CoachesPage() {
               </select>
             </div>
 
+            {deleteError && (
+              <div className="flex items-start gap-2 rounded-lg border border-rose-300 bg-rose-100/80 px-3 py-2.5 text-xs font-medium text-rose-900">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
+                <span>{deleteError}</span>
+              </div>
+            )}
+
             <div className="flex justify-end gap-2.5 border-t border-slate-100 pt-4">
               <button
                 type="button"
@@ -508,6 +596,7 @@ export function CoachesPage() {
                 onClick={() => {
                   setCoachToDelete(null);
                   setReassignCoachId('');
+                  setDeleteError(null);
                 }}
                 className="btn-secondary"
               >
@@ -531,14 +620,17 @@ export function CoachesPage() {
       <Modal
         open={showAdd}
         onClose={() => {
-          setShowAdd(false);
-          setTitleError(null);
+          if (!savingCoach) {
+            setShowAdd(false);
+            setTitleError(null);
+            setAddError(null);
+          }
         }}
         title="Add New Coach"
         subtitle="Onboard a coach and configure compensation terms."
         size="lg"
       >
-        <form onSubmit={handleSubmit} className="grid gap-4 sm:grid-cols-2">
+        <form onSubmit={(e) => void handleSubmit(e)} className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className="label-text">Coach Full Name *</label>
             <input
@@ -633,19 +725,27 @@ export function CoachesPage() {
               className="input-field"
             />
           </div>
+          {addError && (
+            <div className="sm:col-span-2 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs font-medium text-rose-800">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
+              <span>{addError}</span>
+            </div>
+          )}
           <div className="sm:col-span-2 flex justify-end gap-2.5 pt-2 border-t border-slate-100">
             <button
               type="button"
+              disabled={savingCoach}
               onClick={() => {
                 setShowAdd(false);
                 setTitleError(null);
+                setAddError(null);
               }}
               className="btn-secondary"
             >
               Cancel
             </button>
-            <button type="submit" className="btn-gold">
-              Save Coach
+            <button type="submit" disabled={savingCoach} className="btn-gold">
+              {savingCoach ? 'Saving…' : 'Save Coach'}
             </button>
           </div>
         </form>
