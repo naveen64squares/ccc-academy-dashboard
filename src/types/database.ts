@@ -1,0 +1,185 @@
+export type UserRole = 'master_admin' | 'coach' | 'student';
+
+export type ClassType =
+  | 'one_on_one'
+  | 'small_group'
+  | 'batch_beginner'
+  | 'batch_intermediate'
+  | 'tournament_prep';
+
+export type StudentStatus = 'active' | 'paused' | 'trial' | 'inactive' | 'graduated';
+
+export type CurrencyCode = 'INR' | 'USD' | 'GBP' | 'SGD' | 'AED';
+
+export type RateType = 'hourly' | 'monthly';
+
+export type AttendanceStatus =
+  | 'present'
+  | 'absent_excused'
+  | 'absent_unexcused'
+  | 'rescheduled';
+
+export type PaymentMode =
+  | 'upi'
+  | 'bank_transfer'
+  | 'razorpay'
+  | 'stripe'
+  | 'paypal'
+  | 'cash'
+  | 'card';
+
+export type PaymentStatus = 'paid' | 'pending' | 'overdue' | 'refunded';
+
+export type HomeworkStatus = 'pending_review' | 'reviewed' | 'needs_revision';
+
+export type LeadStage =
+  | 'new'
+  | 'contacted'
+  | 'trial_scheduled'
+  | 'trial_completed'
+  | 'enrolled'
+  | 'lost';
+
+export interface Profile {
+  id: string;
+  email: string;
+  full_name: string;
+  role: UserRole;
+  phone?: string | null;
+  avatar_url?: string | null;
+  timezone: string;
+  is_active: boolean;
+  linked_coach_id?: string | null;
+  linked_student_id?: string | null;
+  created_at: string;
+}
+
+export interface Coach {
+  id: string;
+  profile_id?: string | null;
+  name: string;
+  title?: string | null;
+  email: string;
+  phone?: string | null;
+  fide_rating?: number | null;
+  specialization: string;
+  timezone: string;
+  rate_type: RateType;
+  hourly_or_monthly_rate: number;
+  currency: CurrencyCode;
+  max_students: number;
+  active: boolean;
+  created_at: string;
+}
+
+export interface FeePlan {
+  id: string;
+  name: string;
+  description?: string | null;
+  class_type: ClassType;
+  classes_included: number;
+  duration_days: number;
+  amount: number;
+  currency: CurrencyCode;
+  inr_equivalent: number;
+  active: boolean;
+}
+
+export interface Batch {
+  id: string;
+  name: string;
+  class_type: ClassType;
+  coach_id: string | null;
+  schedule_days: string[];
+  schedule_time_ist: string;
+  max_students: number;
+  enrolled_count: number;
+  meeting_link?: string | null;
+  active: boolean;
+}
+
+export interface Student {
+  id: string;
+  profile_id?: string | null;
+  student_code: string;
+  full_name: string;
+  email: string;
+  phone?: string | null;
+  parent_name: string;
+  parent_email?: string | null;
+  parent_phone: string;
+  country: string;
+  timezone: string;
+  currency: CurrencyCode;
+  age?: number | null;
+  fide_or_lichess_rating?: number | null;
+  assigned_coach_id: string | null;
+  primary_batch_id?: string | null;
+  class_type: ClassType;
+  fee_plan_id?: string | null;
+  fee_plan: string;
+  balance_classes: number;
+  status: StudentStatus;
+  joined_at: string;
+  notes?: string | null;
+}
+
+export interface AttendanceLog {
+  id: string;
+  student_id: string;
+  coach_id: string | null;
+  batch_id: string | null;
+  session_date: string;
+  status: AttendanceStatus;
+  classes_deducted: number;
+  notes?: string | null;
+  created_at: string;
+}
+
+export interface Payment {
+  id: string;
+  student_id: string;
+  fee_plan_id?: string | null;
+  amount: number;
+  currency: CurrencyCode;
+  inr_equivalent: number;
+  classes_credited: number;
+  payment_mode: PaymentMode;
+  status: PaymentStatus;
+  receipt_ref: string;
+  paid_at: string | null;
+  notes?: string | null;
+  created_at: string;
+}
+
+export interface HomeworkSubmission {
+  id: string;
+  student_id: string;
+  coach_id: string | null;
+  title: string;
+  drive_file_url: string;
+  drive_file_name: string;
+  file_size_mb: number;
+  status: HomeworkStatus;
+  coach_feedback?: string | null;
+  submitted_at: string;
+  reviewed_at?: string | null;
+}
+
+export interface Lead {
+  id: string;
+  parent_name: string;
+  student_name: string;
+  student_age?: number | null;
+  phone: string;
+  email: string;
+  country: string;
+  timezone: string;
+  source: string;
+  stage: LeadStage;
+  notes?: string | null;
+  assigned_coach_id: string | null;
+  trial_date?: string | null;
+  next_followup_at?: string | null;
+  created_at: string;
+}

@@ -1,0 +1,216 @@
+import React, { createContext, useContext, useState } from 'react';
+import {
+  INITIAL_ATTENDANCE,
+  INITIAL_BATCHES,
+  INITIAL_COACHES,
+  INITIAL_FEE_PLANS,
+  INITIAL_HOMEWORK,
+  INITIAL_LEADS,
+  INITIAL_PAYMENTS,
+  INITIAL_STUDENTS,
+} from '../data/mockData';
+import { CURRENCY_TO_INR } from '../lib/format';
+import type {
+  AttendanceLog,
+  Batch,
+  Coach,
+  FeePlan,
+  HomeworkStatus,
+  HomeworkSubmission,
+  Lead,
+  LeadStage,
+  Payment,
+  Student,
+} from '../types/database';
+
+interface AcademySettings {
+  academyName: string;
+  domain: string;
+  supportEmail: string;
+  defaultTimezone: string;
+  baseCurrency: 'INR';
+  lowBalanceThreshold: number;
+}
+
+interface AcademyDataContextValue {
+  students: Student[];
+  coaches: Coach[];
+  batches: Batch[];
+  feePlans: FeePlan[];
+  attendance: AttendanceLog[];
+  payments: Payment[];
+  homework: HomeworkSubmission[];
+  leads: Lead[];
+  settings: AcademySettings;
+  addStudent: (student: Omit<Student, 'id' | 'student_code'>) => void;
+  updateStudentStatus: (id: string, status: Student['status']) => void;
+  addCoach: (coach: Omit<Coach, 'id' | 'created_at'>) => void;
+  toggleCoachActive: (id: string) => void;
+  addBatch: (batch: Omit<Batch, 'id' | 'enrolled_count'>) => void;
+  logAttendance: (entry: Omit<AttendanceLog, 'id' | 'created_at'>) => void;
+  recordPayment: (payment: Omit<Payment, 'id' | 'created_at' | 'inr_equivalent' | 'receipt_ref'>) => void;
+  submitHomework: (hw: Omit<HomeworkSubmission, 'id' | 'submitted_at' | 'status'>) => void;
+  reviewHomework: (id: string, status: HomeworkStatus, feedback: string) => void;
+  addLead: (lead: Omit<Lead, 'id' | 'created_at'>) => void;
+  updateLeadStage: (id: string, stage: LeadStage) => void;
+  updateSettings: (partial: Partial<AcademySettings>) => void;
+}
+
+const AcademyDataContext = createContext<AcademyDataContextValue | undefined>(undefined);
+
+function uid(prefix: string) {
+  return `${prefix}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+export function AcademyDataProvider({ children }: { children: React.ReactNode }) {
+  const [students, setStudents] = useState<Student[]>(INITIAL_STUDENTS);
+  const [coaches, setCoaches] = useState<Coach[]>(INITIAL_COACHES);
+  const [batches, setBatches] = useState<Batch[]>(INITIAL_BATCHES);
+  const [feePlans] = useState<FeePlan[]>(INITIAL_FEE_PLANS);
+  const [attendance, setAttendance] = useState<AttendanceLog[]>(INITIAL_ATTENDANCE);
+  const [payments, setPayments] = useState<Payment[]>(INITIAL_PAYMENTS);
+  const [homework, setHomework] = useState<HomeworkSubmission[]>(INITIAL_HOMEWORK);
+  const [leads, setLeads] = useState<Lead[]>(INITIAL_LEADS);
+  const [settings, setSettings] = useState<AcademySettings>({
+    academyName: 'Coimbatore Chess Centre',
+    domain: 'coimbatorechesscentre.com',
+    supportEmail: 'hello@coimbatorechesscentre.com',
+    defaultTimezone: 'Asia/Kolkata',
+    baseCurrency: 'INR',
+    lowBalanceThreshold: 3,
+  });
+
+  const addStudent = (student: Omit<Student, 'id' | 'student_code'>) => {
+    const code = `CCC-2026-${String(100 + students.length + 1).padStart(3, '0')}`;
+    setStudents((prev) => [{ ...student, id: uid('stu'), student_code: code }, ...prev]);
+  };
+
+  const updateStudentStatus = (id: string, status: Student['status']) => {
+    setStudents((prev) => prev.map((s) => (s.id === id ? { ...s, status } : s)));
+  };
+
+  const addCoach = (coach: Omit<Coach, 'id' | 'created_at'>) => {
+    setCoaches((prev) => [{ ...coach, id: uid('coach'), created_at: new Date().toISOString() }, ...prev]);
+  };
+
+  const toggleCoachActive = (id: string) => {
+    setCoaches((prev) => prev.map((c) => (c.id === id ? { ...c, active: !c.active } : c)));
+  };
+
+  const addBatch = (batch: Omit<Batch, 'id' | 'enrolled_count'>) => {
+    setBatches((prev) => [{ ...batch, id: uid('batch'), enrolled_count: 0 }, ...prev]);
+  };
+
+  const logAttendance = (entry: Omit<AttendanceLog, 'id' | 'created_at'>) => {
+    const created: AttendanceLog = {
+      ...entry,
+      id: uid('att'),
+      created_at: new Date().toISOString(),
+    };
+    setAttendance((prev) => [created, ...prev]);
+
+    if (entry.classes_deducted > 0) {
+      setStudents((prev) =>
+        prev.map((s) =>
+          s.id === entry.student_id
+            ? { ...s, balance_classes: Math.max(0, s.balance_classes - entry.classes_deducted) }
+            : s,
+        ),
+      );
+    }
+  };
+
+  const recordPayment = (
+    payment: Omit<Payment, 'id' | 'created_at' | 'inr_equivalent' | 'receipt_ref'>,
+  ) => {
+    const inr_equivalent = Math.round(payment.amount * (CURRENCY_TO_INR[payment.currency] ?? 1));
+    const receiptPrefix = payment.status === 'paid' ? 'CCC-RCP-2026-' : 'CCC-INV-2026-';
+    const receipt_ref = `${receiptPrefix}${String(445 + payments.length)}`;
+    const created: Payment = {
+      ...payment,
+      id: uid('pay'),
+      inr_equivalent,
+      receipt_ref,
+      created_at: new Date().toISOString(),
+    };
+    setPayments((prev) => [created, ...prev]);
+
+    if (payment.status === 'paid' && payment.classes_credited > 0) {
+      setStudents((prev) =>
+        prev.map((s) =>
+          s.id === payment.student_id
+            ? { ...s, balance_classes: s.balance_classes + payment.classes_credited }
+            : s,
+        ),
+      );
+    }
+  };
+
+  const submitHomework = (hw: Omit<HomeworkSubmission, 'id' | 'submitted_at' | 'status'>) => {
+    const created: HomeworkSubmission = {
+      ...hw,
+      id: uid('hw'),
+      status: 'pending_review',
+      submitted_at: new Date().toISOString(),
+    };
+    setHomework((prev) => [created, ...prev]);
+  };
+
+  const reviewHomework = (id: string, status: HomeworkStatus, feedback: string) => {
+    setHomework((prev) =>
+      prev.map((item) =>
+        item.id === id
+          ? { ...item, status, coach_feedback: feedback, reviewed_at: new Date().toISOString() }
+          : item,
+      ),
+    );
+  };
+
+  const addLead = (lead: Omit<Lead, 'id' | 'created_at'>) => {
+    setLeads((prev) => [{ ...lead, id: uid('lead'), created_at: new Date().toISOString() }, ...prev]);
+  };
+
+  const updateLeadStage = (id: string, stage: LeadStage) => {
+    setLeads((prev) => prev.map((l) => (l.id === id ? { ...l, stage } : l)));
+  };
+
+  const updateSettings = (partial: Partial<AcademySettings>) => {
+    setSettings((prev) => ({ ...prev, ...partial }));
+  };
+
+  return (
+    <AcademyDataContext.Provider
+      value={{
+        students,
+        coaches,
+        batches,
+        feePlans,
+        attendance,
+        payments,
+        homework,
+        leads,
+        settings,
+        addStudent,
+        updateStudentStatus,
+        addCoach,
+        toggleCoachActive,
+        addBatch,
+        logAttendance,
+        recordPayment,
+        submitHomework,
+        reviewHomework,
+        addLead,
+        updateLeadStage,
+        updateSettings,
+      }}
+    >
+      {children}
+    </AcademyDataContext.Provider>
+  );
+}
+
+export function useAcademyData() {
+  const ctx = useContext(AcademyDataContext);
+  if (!ctx) throw new Error('useAcademyData must be used inside AcademyDataProvider');
+  return ctx;
+}

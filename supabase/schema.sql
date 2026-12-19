@@ -1,0 +1,580 @@
+-- ============================================================================
+-- Coimbatore Chess Centre (coimbatorechesscentre.com)
+-- Academy Dashboard — Production PostgreSQL + Supabase Schema & RLS Policies
+-- ============================================================================
+-- Scale design: 2 Master Admins · 15 Coaches · 300+ Active Students
+-- Roles: 'master_admin' | 'coach' | 'student'
+-- Run this script in the Supabase SQL Editor on a fresh project.
+-- ============================================================================
+
+-- 1. EXTENSIONS
+create extension if not exists "pgcrypto";
+
+-- 2. ENUM TYPES
+do $$ begin
+  create type public.user_role as enum ('master_admin', 'coach', 'student');
+exception when duplicate_object then null; end $$;
+
+do $$ begin
+  create type public.class_type as enum ('one_on_one', 'small_group', 'batch_beginner', 'batch_intermediate', 'tournament_prep');
+exception when duplicate_object then null; end $$;
+
+do $$ begin
+  create type public.student_status as enum ('active', 'paused', 'trial', 'inactive', 'graduated');
+exception when duplicate_object then null; end $$;
+
+do $$ begin
+  create type public.currency_code as enum ('INR', 'USD', 'GBP', 'SGD', 'AED');
+exception when duplicate_object then null; end $$;
+
+do $$ begin
+  create type public.rate_type as enum ('hourly', 'monthly');
+exception when duplicate_object then null; end $$;
+
+do $$ begin
+  create type public.attendance_status as enum ('present', 'absent_excused', 'absent_unexcused', 'rescheduled');
+exception when duplicate_object then null; end $$;
+
+do $$ begin
+  create type public.payment_mode as enum ('upi', 'bank_transfer', 'razorpay', 'stripe', 'paypal', 'cash', 'card');
+exception when duplicate_object then null; end $$;
+
+do $$ begin
+  create type public.payment_status as enum ('paid', 'pending', 'overdue', 'refunded');
+exception when duplicate_object then null; end $$;
+
+do $$ begin
+  create type public.homework_status as enum ('pending_review', 'reviewed', 'needs_revision');
+exception when duplicate_object then null; end $$;
+
+do $$ begin
+  create type public.lead_stage as enum ('new', 'contacted', 'trial_scheduled', 'trial_completed', 'enrolled', 'lost');
+exception when duplicate_object then null; end $$;
+
+-- 3. CORE TABLES
+
+-- 3.1 Profiles (extends Supabase auth.users)
+create table if not exists public.profiles (
+  id uuid primary key references auth.users (id) on delete cascade,
+  email text unique not null,
+  full_name text not null,
+  role public.user_role not null default 'student',
+  phone text,
+  avatar_url text,
+  timezone text not null default 'Asia/Kolkata',
+  is_active boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- 3.2 Coaches
+create table if not exists public.coaches (
+  id uuid primary key default gen_random_uuid(),
+  profile_id uuid unique references public.profiles (id) on delete set null,
+  name text not null,
+  title text, -- e.g. 'IM', 'FM', 'CM', 'FIDE Trainer'
+  email text unique not null,
+  phone text,
+  fide_rating integer check (fide_rating is null or (fide_rating >= 1000 and fide_rating <= 3000)),
+  specialization text not null,
+  timezone text not null default 'Asia/Kolkata',
+  rate_type public.rate_type not null default 'monthly',
+  hourly_or_monthly_rate numeric(12, 2) not null default 0 check (hourly_or_monthly_rate >= 0),
+  currency public.currency_code not null default 'INR',
+  max_students integer not null default 25 check (max_students > 0),
+  active boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- 3.3 Fee Plans
+create table if not exists public.fee_plans (
+  id uuid primary key default gen_random_uuid(),
+  name text not null unique,
+  description text,
+  class_type public.class_type not null,
+  classes_included integer not null check (classes_included > 0),
+  duration_days integer not null default 30 check (duration_days > 0),
+  amount numeric(12, 2) not null check (amount >= 0),
+  currency public.currency_code not null default 'INR',
+  inr_equivalent numeric(12, 2) not null check (inr_equivalent >= 0),
+  active boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- 3.4 Batches
+create table if not exists public.batches (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  class_type public.class_type not null,
+  coach_id uuid references public.coaches (id) on delete set null,
+  schedule_days text[] not null default '{}', -- e.g. ARRAY['Tue', 'Thu']
+  schedule_time_ist text not null,            -- e.g. '18:00 - 19:00 IST'
+  max_students integer not null default 8 check (max_students > 0),
+  meeting_link text,
+  active boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- 3.5 Students
+create table if not exists public.students (
+  id uuid primary key default gen_random_uuid(),
+  profile_id uuid unique references public.profiles (id) on delete set null,
+  student_code text unique, -- e.g. 'CCC-2026-001'
+  full_name text not null,
+  email text unique not null,
+  phone text,
+  parent_name text not null,
+  parent_email text,
+  parent_phone text not null,
+  country text not null default 'India',
+  timezone text not null default 'Asia/Kolkata',
+  currency public.currency_code not null default 'INR',
+  age integer check (age is null or (age >= 4 and age <= 99)),
+  fide_or_lichess_rating integer,
+  assigned_coach_id uuid references public.coaches (id) on delete set null,
+  primary_batch_id uuid references public.batches (id) on delete set null,
+  class_type public.class_type not null default 'small_group',
+  fee_plan_id uuid references public.fee_plans (id) on delete set null,
+  fee_plan text not null, -- Denormalized plan name for quick display/history
+  balance_classes numeric(6, 2) not null default 0,
+  status public.student_status not null default 'active',
+  joined_at date not null default current_date,
+  notes text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- 3.6 Batch Enrollments (supports students enrolled in multiple batches)
+create table if not exists public.batch_enrollments (
+  id uuid primary key default gen_random_uuid(),
+  batch_id uuid not null references public.batches (id) on delete cascade,
+  student_id uuid not null references public.students (id) on delete cascade,
+  enrolled_at timestamptz not null default now(),
+  unique (batch_id, student_id)
+);
+
+-- 3.7 Attendance Logs
+create table if not exists public.attendance_logs (
+  id uuid primary key default gen_random_uuid(),
+  student_id uuid not null references public.students (id) on delete cascade,
+  coach_id uuid references public.coaches (id) on delete set null,
+  batch_id uuid references public.batches (id) on delete set null,
+  session_date date not null default current_date,
+  status public.attendance_status not null,
+  classes_deducted numeric(4, 2) not null default 1 check (classes_deducted >= 0),
+  notes text,
+  recorded_by uuid references public.profiles (id) on delete set null,
+  created_at timestamptz not null default now()
+);
+
+-- 3.8 Payments
+create table if not exists public.payments (
+  id uuid primary key default gen_random_uuid(),
+  student_id uuid not null references public.students (id) on delete cascade,
+  fee_plan_id uuid references public.fee_plans (id) on delete set null,
+  amount numeric(12, 2) not null check (amount >= 0),
+  currency public.currency_code not null default 'INR',
+  inr_equivalent numeric(12, 2) not null check (inr_equivalent >= 0),
+  classes_credited numeric(6, 2) not null default 0 check (classes_credited >= 0),
+  payment_mode public.payment_mode not null,
+  status public.payment_status not null default 'paid',
+  receipt_ref text unique not null,
+  paid_at timestamptz,
+  notes text,
+  recorded_by uuid references public.profiles (id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- 3.9 Homework Submissions (Google Drive references)
+create table if not exists public.homework_submissions (
+  id uuid primary key default gen_random_uuid(),
+  student_id uuid not null references public.students (id) on delete cascade,
+  coach_id uuid references public.coaches (id) on delete set null,
+  title text not null,
+  drive_file_url text not null,
+  drive_file_name text not null,
+  file_size_mb numeric(8, 2) not null default 0 check (file_size_mb >= 0),
+  status public.homework_status not null default 'pending_review',
+  coach_feedback text,
+  submitted_at timestamptz not null default now(),
+  reviewed_at timestamptz,
+  updated_at timestamptz not null default now()
+);
+
+-- 3.10 Leads CRM
+create table if not exists public.leads (
+  id uuid primary key default gen_random_uuid(),
+  parent_name text not null,
+  student_name text not null,
+  student_age integer check (student_age is null or (student_age >= 4 and student_age <= 99)),
+  phone text not null,
+  email text not null,
+  country text not null default 'India',
+  timezone text not null default 'Asia/Kolkata',
+  source text not null default 'Website',
+  stage public.lead_stage not null default 'new',
+  notes text,
+  assigned_coach_id uuid references public.coaches (id) on delete set null,
+  trial_date timestamptz,
+  next_followup_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- 4. INDEXES (Optimized for 300+ students, 15 coaches, high-volume attendance)
+create index if not exists idx_students_coach on public.students (assigned_coach_id);
+create index if not exists idx_students_status on public.students (status);
+create index if not exists idx_students_balance on public.students (balance_classes);
+create index if not exists idx_batches_coach on public.batches (coach_id);
+create index if not exists idx_attendance_student_date on public.attendance_logs (student_id, session_date desc);
+create index if not exists idx_attendance_coach_date on public.attendance_logs (coach_id, session_date desc);
+create index if not exists idx_attendance_batch_date on public.attendance_logs (batch_id, session_date desc);
+create index if not exists idx_payments_student on public.payments (student_id, created_at desc);
+create index if not exists idx_payments_status on public.payments (status);
+create index if not exists idx_payments_paid_at on public.payments (paid_at desc);
+create index if not exists idx_homework_student on public.homework_submissions (student_id, submitted_at desc);
+create index if not exists idx_homework_coach_status on public.homework_submissions (coach_id, status);
+create index if not exists idx_leads_stage on public.leads (stage);
+create index if not exists idx_leads_followup on public.leads (next_followup_at);
+
+-- 5. UTILITY TRIGGERS
+
+-- 5.1 Auto-update updated_at
+create or replace function public.handle_updated_at()
+returns trigger
+language plpgsql
+as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_profiles_updated_at on public.profiles;
+create trigger trg_profiles_updated_at before update on public.profiles
+  for each row execute function public.handle_updated_at();
+
+drop trigger if exists trg_coaches_updated_at on public.coaches;
+create trigger trg_coaches_updated_at before update on public.coaches
+  for each row execute function public.handle_updated_at();
+
+drop trigger if exists trg_fee_plans_updated_at on public.fee_plans;
+create trigger trg_fee_plans_updated_at before update on public.fee_plans
+  for each row execute function public.handle_updated_at();
+
+drop trigger if exists trg_batches_updated_at on public.batches;
+create trigger trg_batches_updated_at before update on public.batches
+  for each row execute function public.handle_updated_at();
+
+drop trigger if exists trg_students_updated_at on public.students;
+create trigger trg_students_updated_at before update on public.students
+  for each row execute function public.handle_updated_at();
+
+drop trigger if exists trg_payments_updated_at on public.payments;
+create trigger trg_payments_updated_at before update on public.payments
+  for each row execute function public.handle_updated_at();
+
+drop trigger if exists trg_homework_updated_at on public.homework_submissions;
+create trigger trg_homework_updated_at before update on public.homework_submissions
+  for each row execute function public.handle_updated_at();
+
+drop trigger if exists trg_leads_updated_at on public.leads;
+create trigger trg_leads_updated_at before update on public.leads
+  for each row execute function public.handle_updated_at();
+
+-- 5.2 Auto-create profile when a new Supabase Auth user is created
+create or replace function public.handle_new_auth_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  insert into public.profiles (id, email, full_name, role)
+  values (
+    new.id,
+    new.email,
+    coalesce(new.raw_user_meta_data->>'full_name', split_part(new.email, '@', 1)),
+    coalesce((new.raw_user_meta_data->>'role')::public.user_role, 'student')
+  )
+  on conflict (id) do nothing;
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute function public.handle_new_auth_user();
+
+-- 5.3 Automatically deduct balance_classes when attendance is logged
+create or replace function public.deduct_class_balance_on_attendance()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if new.classes_deducted > 0 then
+    update public.students
+    set balance_classes = greatest(0, balance_classes - new.classes_deducted)
+    where id = new.student_id;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_attendance_deduct_balance on public.attendance_logs;
+create trigger trg_attendance_deduct_balance
+  after insert on public.attendance_logs
+  for each row execute function public.deduct_class_balance_on_attendance();
+
+-- 5.4 Automatically credit balance_classes when a payment is recorded as paid
+create or replace function public.credit_class_balance_on_payment()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if tg_op = 'INSERT' and new.status = 'paid' and new.classes_credited > 0 then
+    update public.students
+    set balance_classes = balance_classes + new.classes_credited
+    where id = new.student_id;
+  elsif tg_op = 'UPDATE' and old.status <> 'paid' and new.status = 'paid' and new.classes_credited > 0 then
+    update public.students
+    set balance_classes = balance_classes + new.classes_credited
+    where id = new.student_id;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_payment_credit_balance on public.payments;
+create trigger trg_payment_credit_balance
+  after insert or update of status on public.payments
+  for each row execute function public.credit_class_balance_on_payment();
+
+-- 6. RBAC HELPER FUNCTIONS (SECURITY DEFINER prevents recursive RLS evaluation)
+
+create or replace function public.current_user_role()
+returns public.user_role
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select role from public.profiles where id = auth.uid();
+$$;
+
+create or replace function public.is_master_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid() and role = 'master_admin' and is_active = true
+  );
+$$;
+
+create or replace function public.current_coach_id()
+returns uuid
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select id from public.coaches where profile_id = auth.uid() limit 1;
+$$;
+
+create or replace function public.current_student_id()
+returns uuid
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select id from public.students where profile_id = auth.uid() limit 1;
+$$;
+
+-- 7. ENABLE ROW LEVEL SECURITY ON ALL TABLES
+alter table public.profiles enable row level security;
+alter table public.coaches enable row level security;
+alter table public.fee_plans enable row level security;
+alter table public.batches enable row level security;
+alter table public.students enable row level security;
+alter table public.batch_enrollments enable row level security;
+alter table public.attendance_logs enable row level security;
+alter table public.payments enable row level security;
+alter table public.homework_submissions enable row level security;
+alter table public.leads enable row level security;
+
+-- 8. ROW LEVEL SECURITY POLICIES
+
+-- 8.1 PROFILES
+create policy "profiles_admin_all" on public.profiles
+  for all using (public.is_master_admin()) with check (public.is_master_admin());
+
+create policy "profiles_self_select" on public.profiles
+  for select using (id = auth.uid());
+
+create policy "profiles_self_update" on public.profiles
+  for update using (id = auth.uid())
+  with check (id = auth.uid() and role = public.current_user_role());
+
+-- 8.2 COACHES
+create policy "coaches_admin_all" on public.coaches
+  for all using (public.is_master_admin()) with check (public.is_master_admin());
+
+create policy "coaches_self_select" on public.coaches
+  for select using (profile_id = auth.uid());
+
+create policy "coaches_student_read_assigned" on public.coaches
+  for select using (
+    id = (select assigned_coach_id from public.students where id = public.current_student_id())
+  );
+
+-- 8.3 FEE PLANS (readable by authenticated users; managed by master_admin)
+create policy "fee_plans_admin_all" on public.fee_plans
+  for all using (public.is_master_admin()) with check (public.is_master_admin());
+
+create policy "fee_plans_authenticated_select" on public.fee_plans
+  for select using (auth.role() = 'authenticated' and active = true);
+
+-- 8.4 BATCHES
+create policy "batches_admin_all" on public.batches
+  for all using (public.is_master_admin()) with check (public.is_master_admin());
+
+create policy "batches_coach_select" on public.batches
+  for select using (coach_id = public.current_coach_id());
+
+create policy "batches_student_select" on public.batches
+  for select using (
+    exists (
+      select 1 from public.batch_enrollments be
+      where be.batch_id = batches.id and be.student_id = public.current_student_id()
+    )
+    or id = (select primary_batch_id from public.students where id = public.current_student_id())
+  );
+
+-- 8.5 STUDENTS
+create policy "students_admin_all" on public.students
+  for all using (public.is_master_admin()) with check (public.is_master_admin());
+
+create policy "students_coach_select_assigned" on public.students
+  for select using (assigned_coach_id = public.current_coach_id());
+
+create policy "students_self_select" on public.students
+  for select using (profile_id = auth.uid());
+
+-- 8.6 BATCH ENROLLMENTS
+create policy "enrollments_admin_all" on public.batch_enrollments
+  for all using (public.is_master_admin()) with check (public.is_master_admin());
+
+create policy "enrollments_coach_select" on public.batch_enrollments
+  for select using (
+    exists (
+      select 1 from public.batches b
+      where b.id = batch_enrollments.batch_id and b.coach_id = public.current_coach_id()
+    )
+  );
+
+create policy "enrollments_student_select" on public.batch_enrollments
+  for select using (student_id = public.current_student_id());
+
+-- 8.7 ATTENDANCE LOGS
+create policy "attendance_admin_all" on public.attendance_logs
+  for all using (public.is_master_admin()) with check (public.is_master_admin());
+
+create policy "attendance_coach_select" on public.attendance_logs
+  for select using (
+    coach_id = public.current_coach_id()
+    or exists (
+      select 1 from public.students s
+      where s.id = attendance_logs.student_id and s.assigned_coach_id = public.current_coach_id()
+    )
+  );
+
+create policy "attendance_coach_insert" on public.attendance_logs
+  for insert with check (
+    coach_id = public.current_coach_id()
+    and exists (
+      select 1 from public.students s
+      where s.id = attendance_logs.student_id and s.assigned_coach_id = public.current_coach_id()
+    )
+  );
+
+create policy "attendance_coach_update" on public.attendance_logs
+  for update using (coach_id = public.current_coach_id())
+  with check (coach_id = public.current_coach_id());
+
+create policy "attendance_student_select" on public.attendance_logs
+  for select using (student_id = public.current_student_id());
+
+-- 8.8 PAYMENTS
+create policy "payments_admin_all" on public.payments
+  for all using (public.is_master_admin()) with check (public.is_master_admin());
+
+create policy "payments_student_select" on public.payments
+  for select using (student_id = public.current_student_id());
+
+-- 8.9 HOMEWORK SUBMISSIONS
+create policy "homework_admin_all" on public.homework_submissions
+  for all using (public.is_master_admin()) with check (public.is_master_admin());
+
+create policy "homework_coach_select" on public.homework_submissions
+  for select using (
+    coach_id = public.current_coach_id()
+    or exists (
+      select 1 from public.students s
+      where s.id = homework_submissions.student_id and s.assigned_coach_id = public.current_coach_id()
+    )
+  );
+
+create policy "homework_coach_review" on public.homework_submissions
+  for update using (
+    coach_id = public.current_coach_id()
+    or exists (
+      select 1 from public.students s
+      where s.id = homework_submissions.student_id and s.assigned_coach_id = public.current_coach_id()
+    )
+  )
+  with check (
+    coach_id = public.current_coach_id()
+    or exists (
+      select 1 from public.students s
+      where s.id = homework_submissions.student_id and s.assigned_coach_id = public.current_coach_id()
+    )
+  );
+
+create policy "homework_student_select" on public.homework_submissions
+  for select using (student_id = public.current_student_id());
+
+create policy "homework_student_insert" on public.homework_submissions
+  for insert with check (student_id = public.current_student_id());
+
+-- 8.10 LEADS (Master Admin full access; coaches can view only leads assigned to them for trials)
+create policy "leads_admin_all" on public.leads
+  for all using (public.is_master_admin()) with check (public.is_master_admin());
+
+create policy "leads_coach_trial_select" on public.leads
+  for select using (assigned_coach_id = public.current_coach_id());
+
+-- 9. SEED DEFAULT FEE PLANS (Idempotent)
+insert into public.fee_plans (name, description, class_type, classes_included, duration_days, amount, currency, inr_equivalent)
+values
+  ('Foundation Group (8/mo)', 'Small group tactical & opening basics for beginners.', 'batch_beginner', 8, 30, 3500, 'INR', 3500),
+  ('Intermediate Group (8/mo)', 'Middlegame planning & annotated game review.', 'batch_intermediate', 8, 30, 5000, 'INR', 5000),
+  ('Private 1-on-1 India (8/mo)', 'Dedicated master coach tailored curriculum.', 'one_on_one', 8, 30, 12000, 'INR', 12000),
+  ('Private 1-on-1 Global (8/mo)', 'International 1-on-1 coaching billed in USD.', 'one_on_one', 8, 30, 180, 'USD', 15120),
+  ('UK Tournament Prep (8/mo)', 'FIDE-oriented preparation & endgame drills.', 'tournament_prep', 8, 30, 145, 'GBP', 15515),
+  ('Singapore Group (8/mo)', 'Structured small group billed in SGD.', 'small_group', 8, 30, 120, 'SGD', 7560),
+  ('UAE Private Elite (12/mo)', 'High-intensity tournament prep billed in AED.', 'tournament_prep', 12, 45, 950, 'AED', 21850)
+on conflict (name) do nothing;
