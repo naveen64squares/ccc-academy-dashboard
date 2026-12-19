@@ -91,14 +91,14 @@ create table if not exists public.coaches (
   id uuid primary key default gen_random_uuid(),
   profile_id uuid unique references public.profiles (id) on delete set null,
   name text not null,
-  title text, -- e.g. 'IM', 'FM', 'CM', 'FIDE Trainer'
+  title text not null, -- e.g. 'GM', 'IM', 'FM', 'CM', 'NM', 'FIDE Trainer', 'Coach / Instructor'
   email text unique not null,
   phone text,
   fide_rating integer check (fide_rating is null or (fide_rating >= 1000 and fide_rating <= 3000)),
   specialization text not null,
   timezone text not null default 'Asia/Kolkata',
   rate_type public.rate_type not null default 'monthly',
-  hourly_or_monthly_rate numeric(12, 2) not null default 0 check (hourly_or_monthly_rate >= 0),
+  hourly_or_monthly_rate numeric(12, 2) check (hourly_or_monthly_rate is null or hourly_or_monthly_rate >= 0),
   currency public.currency_code not null default 'INR',
   max_students integer not null default 25 check (max_students > 0),
   active boolean not null default true,

@@ -141,8 +141,12 @@ export function PaymentsPage() {
 
   const coachPayoutSummary = useMemo(() => {
     return coaches.reduce((total, coach) => {
+      const rate = coach.hourly_or_monthly_rate;
+      if (rate === null || rate === undefined || Number.isNaN(rate)) {
+        return total;
+      }
       if (coach.rate_type === 'monthly') {
-        return total + (coach.active ? coach.hourly_or_monthly_rate : 0);
+        return total + (coach.active ? rate : 0);
       }
       const monthSessions = attendance.filter(
         (a) =>
@@ -150,7 +154,7 @@ export function PaymentsPage() {
           a.status === 'present' &&
           a.session_date.startsWith(selectedMonth),
       ).length;
-      return total + monthSessions * coach.hourly_or_monthly_rate;
+      return total + monthSessions * rate;
     }, 0);
   }, [coaches, attendance, selectedMonth]);
 

@@ -166,12 +166,15 @@ export function AttendancePage() {
       ).length;
       const rescheduled = logs.filter((l) => l.status === 'rescheduled').length;
       const holiday = logs.filter((l) => l.status === 'holiday').length;
+      const rate = c.hourly_or_monthly_rate;
       const estPayout =
-        c.rate_type === 'monthly'
-          ? c.active
-            ? c.hourly_or_monthly_rate
-            : 0
-          : present * c.hourly_or_monthly_rate;
+        rate === null || rate === undefined || Number.isNaN(rate)
+          ? 0
+          : c.rate_type === 'monthly'
+            ? c.active
+              ? rate
+              : 0
+            : present * rate;
       return { coach: c, present, absent, rescheduled, holiday, estPayout };
     });
   }, [coaches, attendance, payrollMonth, isAdmin, coachId]);
@@ -576,8 +579,9 @@ export function AttendancePage() {
                         </div>
                       </td>
                       <td className="px-4 py-3.5 text-xs text-slate-600">
-                        {formatCurrency(row.coach.hourly_or_monthly_rate, row.coach.currency)}
-                        {row.coach.rate_type === 'hourly' ? '/session' : '/month'}
+                        {row.coach.hourly_or_monthly_rate === null
+                          ? 'Varies by class'
+                          : `${formatCurrency(row.coach.hourly_or_monthly_rate, row.coach.currency)}${row.coach.rate_type === 'hourly' ? '/session' : '/month'}`}
                       </td>
                       <td className="px-4 py-3.5 text-center font-semibold text-emerald-700">
                         {row.present}
@@ -585,11 +589,15 @@ export function AttendancePage() {
                       <td className="px-4 py-3.5 text-center text-slate-600">{row.absent}</td>
                       <td className="px-4 py-3.5 text-center text-slate-600">{row.rescheduled}</td>
                       <td className="px-4 py-3.5 text-center text-slate-600">{row.holiday}</td>
-                      <td className="px-5 py-3.5 text-right font-bold text-gold-700 whitespace-nowrap">
-                        <span className="inline-flex items-center gap-0.5">
-                          <IndianRupee className="h-3.5 w-3.5" />
-                          {row.estPayout.toLocaleString('en-IN')}
-                        </span>
+                      <td className="px-5 py-3.5 text-right font-bold whitespace-nowrap">
+                        {row.coach.hourly_or_monthly_rate === null ? (
+                          <span className="text-xs font-medium text-slate-500">Varies by class</span>
+                        ) : (
+                          <span className="inline-flex items-center gap-0.5 text-gold-700">
+                            <IndianRupee className="h-3.5 w-3.5" />
+                            {row.estPayout.toLocaleString('en-IN')}
+                          </span>
+                        )}
                       </td>
                     </tr>
                   ))}

@@ -45,17 +45,18 @@ export function CoachesPage() {
 
   const [form, setForm] = useState({
     name: '',
-    title: 'FM',
+    title: '',
     email: '',
     phone: '',
     fide_rating: '2150',
     specialization: 'Tactics & Endgame Foundations',
     timezone: 'Asia/Kolkata',
     rate_type: 'monthly' as RateType,
-    hourly_or_monthly_rate: '50000',
+    hourly_or_monthly_rate: '',
     currency: 'INR' as CurrencyCode,
     max_students: '24',
   });
+  const [titleError, setTitleError] = useState<string | null>(null);
 
   const coachPayrollRows = useMemo(() => {
     return coaches.map((coach) => {
@@ -68,12 +69,15 @@ export function CoachesPage() {
       const distinctDays = new Set(
         monthLogs.filter((l) => l.status === 'present').map((l) => l.session_date),
       ).size;
+      const rate = coach.hourly_or_monthly_rate;
       const estimatedPayout =
-        coach.rate_type === 'monthly'
-          ? coach.active
-            ? coach.hourly_or_monthly_rate
-            : 0
-          : presentSessions * coach.hourly_or_monthly_rate;
+        rate === null || rate === undefined || Number.isNaN(rate)
+          ? 0
+          : coach.rate_type === 'monthly'
+            ? coach.active
+              ? rate
+              : 0
+            : presentSessions * rate;
 
       return {
         coach,
@@ -102,22 +106,37 @@ export function CoachesPage() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!form.title.trim()) {
+      setTitleError('Please select a coach title.');
+      return;
+    }
+    setTitleError(null);
+    const trimmedRate = form.hourly_or_monthly_rate.trim();
+    const parsedRate = trimmedRate === '' ? null : Number(trimmedRate);
     addCoach({
       name: form.name.trim(),
-      title: form.title.trim() || null,
+      title: form.title.trim(),
       email: form.email.trim(),
       phone: form.phone.trim() || null,
       fide_rating: Number(form.fide_rating) || null,
       specialization: form.specialization.trim(),
       timezone: form.timezone,
       rate_type: form.rate_type,
-      hourly_or_monthly_rate: Number(form.hourly_or_monthly_rate) || 0,
+      hourly_or_monthly_rate:
+        parsedRate !== null && Number.isFinite(parsedRate) && parsedRate >= 0 ? parsedRate : null,
       currency: form.currency,
       max_students: Number(form.max_students) || 20,
       active: true,
     });
     setShowAdd(false);
-    setForm((prev) => ({ ...prev, name: '', email: '', phone: '' }));
+    setForm((prev) => ({
+      ...prev,
+      name: '',
+      title: '',
+      email: '',
+      phone: '',
+      hourly_or_monthly_rate: '',
+    }));
   };
 
   const selectedPayroll = selectedPayrollCoach
@@ -264,8 +283,9 @@ export function CoachesPage() {
                   <div className="flex items-center justify-between">
                     <span className="text-slate-500">Rate Model</span>
                     <span className="font-semibold text-navy-900">
-                      {formatCurrency(coach.hourly_or_monthly_rate, coach.currency)}
-                      {coach.rate_type === 'hourly' ? '/session' : '/mo'}
+                      {coach.hourly_or_monthly_rate === null
+                        ? 'Varies by class'
+                        : `${formatCurrency(coach.hourly_or_monthly_rate, coach.currency)}${coach.rate_type === 'hourly' ? '/session' : '/mo'}`}
                     </span>
                   </div>
                   <div className="flex items-center justify-between">
@@ -274,10 +294,14 @@ export function CoachesPage() {
                   </div>
                   <div className="flex items-center justify-between border-t border-slate-200/70 pt-1.5">
                     <span className="text-slate-600 font-medium">Est. Payout</span>
-                    <span className="font-bold text-gold-700 inline-flex items-center gap-0.5">
-                      <IndianRupee className="h-3 w-3" />
-                      {estimatedPayout.toLocaleString('en-IN')}
-                    </span>
+                    {coach.hourly_or_monthly_rate === null ? (
+                      <span className="font-semibold text-slate-500">Varies by class</span>
+                    ) : (
+                      <span className="font-bold text-gold-700 inline-flex items-center gap-0.5">
+                        <IndianRupee className="h-3 w-3" />
+                        {estimatedPayout.toLocaleString('en-IN')}
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -365,7 +389,9 @@ export function CoachesPage() {
               <div>
                 <p className="text-slate-400 uppercase font-semibold text-[10px]">Estimated Payout</p>
                 <p className="mt-1 text-sm font-bold text-gold-700">
-                  {formatCurrency(selectedPayroll.estimatedPayout, selectedPayroll.coach.currency)}
+                  {selectedPayroll.coach.hourly_or_monthly_rate === null
+                    ? 'Varies by class'
+                    : formatCurrency(selectedPayroll.estimatedPayout, selectedPayroll.coach.currency)}
                 </p>
               </div>
             </div>
@@ -504,14 +530,17 @@ export function CoachesPage() {
       {/* Add Coach Modal */}
       <Modal
         open={showAdd}
-        onClose={() => setShowAdd(false)}
+        onClose={() => {
+          setShowAdd(false);
+          setTitleError(null);
+        }}
         title="Add New Coach"
         subtitle="Onboard an instructor and configure compensation terms."
         size="lg"
       >
         <form onSubmit={handleSubmit} className="grid gap-4 sm:grid-cols-2">
           <div>
-            <label className="label-text">Coach Full Name</label>
+            <label className="label-text">Coach Full Name *</label>
             <input
               required
               value={form.name}
@@ -521,12 +550,22 @@ export function CoachesPage() {
             />
           </div>
           <div>
-            <label className="label-text">Title</label>
+            <label htmlFor="coach-title" className="label-text">
+              Title <span className="text-rose-600">*</span>
+            </label>
             <select
+              id="coach-title"
+              required
               value={form.title}
-              onChange={(e) => setForm({ ...form, title: e.target.value })}
-              className="input-field"
+              onChange={(e) => {
+                setForm({ ...form, title: e.target.value });
+                if (e.target.value) setTitleError(null);
+              }}
+              className={`input-field ${titleError ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-200' : ''}`}
             >
+              <option value="" disabled>
+                Select a title
+              </option>
               <option value="GM">GM</option>
               <option value="IM">IM</option>
               <option value="WGM">WGM</option>
@@ -535,12 +574,17 @@ export function CoachesPage() {
               <option value="WFM">WFM</option>
               <option value="CM">CM</option>
               <option value="WCM">WCM</option>
+              <option value="NM">NM</option>
               <option value="FIDE Trainer">FIDE Trainer</option>
               <option value="NI">NI</option>
+              <option value="Coach / Instructor">Coach / Instructor</option>
             </select>
+            {titleError && (
+              <p className="mt-1 text-xs font-medium text-rose-600">{titleError}</p>
+            )}
           </div>
           <div>
-            <label className="label-text">Email</label>
+            <label className="label-text">Email *</label>
             <input
               required
               type="email"
@@ -559,7 +603,7 @@ export function CoachesPage() {
             />
           </div>
           <div className="sm:col-span-2">
-            <label className="label-text">Specialization</label>
+            <label className="label-text">Specialization *</label>
             <input
               required
               value={form.specialization}
@@ -579,18 +623,25 @@ export function CoachesPage() {
             </select>
           </div>
           <div>
-            <label className="label-text">Amount ({form.currency})</label>
+            <label className="label-text">Amount ({form.currency}) (Optional)</label>
             <input
-              required
               type="number"
               min="0"
               value={form.hourly_or_monthly_rate}
               onChange={(e) => setForm({ ...form, hourly_or_monthly_rate: e.target.value })}
+              placeholder="Leave blank if varies by class"
               className="input-field"
             />
           </div>
           <div className="sm:col-span-2 flex justify-end gap-2.5 pt-2 border-t border-slate-100">
-            <button type="button" onClick={() => setShowAdd(false)} className="btn-secondary">
+            <button
+              type="button"
+              onClick={() => {
+                setShowAdd(false);
+                setTitleError(null);
+              }}
+              className="btn-secondary"
+            >
               Cancel
             </button>
             <button type="submit" className="btn-gold">

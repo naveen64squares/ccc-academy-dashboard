@@ -61,14 +61,14 @@ export interface Coach {
   id: string;
   profile_id?: string | null;
   name: string;
-  title?: string | null;
+  title: string;
   email: string;
   phone?: string | null;
   fide_rating?: number | null;
   specialization: string;
   timezone: string;
   rate_type: RateType;
-  hourly_or_monthly_rate: number;
+  hourly_or_monthly_rate: number | null;
   currency: CurrencyCode;
   max_students: number;
   active: boolean;
