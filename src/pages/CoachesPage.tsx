@@ -45,7 +45,7 @@ export function CoachesPage() {
 
   const [form, setForm] = useState({
     name: '',
-    title: '',
+    title: 'Coach',
     email: '',
     phone: '',
     fide_rating: '2150',
@@ -132,7 +132,7 @@ export function CoachesPage() {
     setForm((prev) => ({
       ...prev,
       name: '',
-      title: '',
+      title: 'Coach',
       email: '',
       phone: '',
       hourly_or_monthly_rate: '',
@@ -535,7 +535,7 @@ export function CoachesPage() {
           setTitleError(null);
         }}
         title="Add New Coach"
-        subtitle="Onboard an instructor and configure compensation terms."
+        subtitle="Onboard a coach and configure compensation terms."
         size="lg"
       >
         <form onSubmit={handleSubmit} className="grid gap-4 sm:grid-cols-2">
@@ -577,7 +577,7 @@ export function CoachesPage() {
               <option value="NM">NM</option>
               <option value="FIDE Trainer">FIDE Trainer</option>
               <option value="NI">NI</option>
-              <option value="Coach / Instructor">Coach / Instructor</option>
+              <option value="Coach">Coach</option>
             </select>
             {titleError && (
               <p className="mt-1 text-xs font-medium text-rose-600">{titleError}</p>
