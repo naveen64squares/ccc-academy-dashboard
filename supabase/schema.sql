@@ -16,7 +16,16 @@ do $$ begin
 exception when duplicate_object then null; end $$;
 
 do $$ begin
-  create type public.class_type as enum ('one_on_one', 'small_group', 'batch_beginner', 'batch_intermediate', 'tournament_prep');
+  create type public.class_type as enum (
+    'offline_group',
+    'online_group_8',
+    'online_group_4',
+    'one_on_one',
+    'small_group',
+    'batch_beginner',
+    'batch_intermediate',
+    'tournament_prep'
+  );
 exception when duplicate_object then null; end $$;
 
 do $$ begin
@@ -32,7 +41,7 @@ do $$ begin
 exception when duplicate_object then null; end $$;
 
 do $$ begin
-  create type public.attendance_status as enum ('present', 'absent_excused', 'absent_unexcused', 'rescheduled');
+  create type public.attendance_status as enum ('present', 'absent_excused', 'absent_unexcused', 'rescheduled', 'holiday');
 exception when duplicate_object then null; end $$;
 
 do $$ begin
@@ -312,6 +321,7 @@ create trigger on_auth_user_created
   for each row execute function public.handle_new_auth_user();
 
 -- 5.3 Automatically deduct balance_classes when attendance is logged
+-- Allows negative balance so overdue renewals are flagged automatically.
 create or replace function public.deduct_class_balance_on_attendance()
 returns trigger
 language plpgsql
@@ -321,7 +331,7 @@ as $$
 begin
   if new.classes_deducted > 0 then
     update public.students
-    set balance_classes = greatest(0, balance_classes - new.classes_deducted)
+    set balance_classes = balance_classes - new.classes_deducted
     where id = new.student_id;
   end if;
   return new;
@@ -570,11 +580,9 @@ create policy "leads_coach_trial_select" on public.leads
 -- 9. SEED DEFAULT FEE PLANS (Idempotent)
 insert into public.fee_plans (name, description, class_type, classes_included, duration_days, amount, currency, inr_equivalent)
 values
-  ('Foundation Group (8/mo)', 'Small group tactical & opening basics for beginners.', 'batch_beginner', 8, 30, 3500, 'INR', 3500),
-  ('Intermediate Group (8/mo)', 'Middlegame planning & annotated game review.', 'batch_intermediate', 8, 30, 5000, 'INR', 5000),
-  ('Private 1-on-1 India (8/mo)', 'Dedicated master coach tailored curriculum.', 'one_on_one', 8, 30, 12000, 'INR', 12000),
-  ('Private 1-on-1 Global (8/mo)', 'International 1-on-1 coaching billed in USD.', 'one_on_one', 8, 30, 180, 'USD', 15120),
-  ('UK Tournament Prep (8/mo)', 'FIDE-oriented preparation & endgame drills.', 'tournament_prep', 8, 30, 145, 'GBP', 15515),
-  ('Singapore Group (8/mo)', 'Structured small group billed in SGD.', 'small_group', 8, 30, 120, 'SGD', 7560),
-  ('UAE Private Elite (12/mo)', 'High-intensity tournament prep billed in AED.', 'tournament_prep', 12, 45, 950, 'AED', 21850)
+  ('Offline Group (Mon–Sat, 5:30–7:00 PM IST)', 'In-person academy group coaching, Mon–Sat evenings.', 'offline_group', 24, 30, 1600, 'INR', 1600),
+  ('Online Group of 8 (Monthly)', 'Structured online cohort of up to 8 students.', 'online_group_8', 8, 30, 1500, 'INR', 1500),
+  ('Online Group of 4 (8 Classes)', 'Focused small pod of 4 students for faster growth.', 'online_group_4', 8, 30, 3500, 'INR', 3500),
+  ('Private 1-on-1 India (8 Classes)', 'Dedicated titled coach tailored curriculum.', 'one_on_one', 8, 30, 6400, 'INR', 6400),
+  ('Private 1-on-1 Global (8 Classes)', 'International 1-on-1 coaching billed in USD.', 'one_on_one', 8, 30, 75, 'USD', 6300)
 on conflict (name) do nothing;

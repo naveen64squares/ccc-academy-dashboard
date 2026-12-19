@@ -7,6 +7,7 @@ import {
   Clock,
   CreditCard,
   IndianRupee,
+  MessageCircle,
   Target,
   Users,
 } from 'lucide-react';
@@ -32,6 +33,7 @@ import { useAuth } from '../context/AuthContext';
 import { CLASS_TYPE_DISTRIBUTION, MONTHLY_REVENUE_SERIES } from '../data/mockData';
 import {
   ATTENDANCE_STATUS_LABELS,
+  buildWhatsAppReminderUrl,
   CLASS_TYPE_LABELS,
   formatCurrency,
   formatDate,
@@ -53,6 +55,9 @@ export function DashboardPage() {
     const myAttendance = attendance.filter((a) => a.coach_id === coachId);
     const myHomework = homework.filter((h) => h.coach_id === coachId);
     const pendingHw = myHomework.filter((h) => h.status === 'pending_review');
+    const myRenewals = myStudents
+      .filter((s) => s.balance_classes <= 2)
+      .sort((a, b) => a.balance_classes - b.balance_classes);
     const presentRate =
       myAttendance.length > 0
         ? Math.round(
@@ -111,7 +116,7 @@ export function DashboardPage() {
         </div>
 
         <div className="grid gap-6 lg:grid-cols-12">
-          <div className="card p-5 lg:col-span-7">
+          <div className="card p-5 lg:col-span-6">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-sm font-semibold text-navy-900">My Assigned Batches</h3>
               <Link to="/batches" className="text-xs font-medium text-gold-700 hover:underline">
@@ -140,39 +145,101 @@ export function DashboardPage() {
             </div>
           </div>
 
-          <div className="card p-5 lg:col-span-5">
+          <div className="card p-5 lg:col-span-6">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-sm font-semibold text-navy-900">Homework Awaiting Review</h3>
-              <Link to="/homework" className="text-xs font-medium text-gold-700 hover:underline">
-                Open queue →
+              <h3 className="text-sm font-semibold text-navy-900 flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 text-rose-500" />
+                Renewals Needed ({myRenewals.length})
+              </h3>
+              <Link
+                to="/students?balance=renewals"
+                className="text-xs font-medium text-gold-700 hover:underline"
+              >
+                Filter all →
               </Link>
             </div>
-            <div className="space-y-3">
-              {pendingHw.length === 0 ? (
-                <p className="text-xs text-slate-500 py-6 text-center">All caught up!</p>
+            <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+              {myRenewals.length === 0 ? (
+                <p className="text-xs text-slate-500 py-6 text-center">All students have healthy balances!</p>
               ) : (
-                pendingHw.map((hw) => {
-                  const student = students.find((s) => s.id === hw.student_id);
+                myRenewals.slice(0, 6).map((s) => {
+                  const isUrgent = s.balance_classes <= 0;
                   return (
                     <div
-                      key={hw.id}
-                      className="rounded-xl border border-slate-100 bg-slate-50/70 p-3.5"
+                      key={s.id}
+                      className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2.5 ${
+                        isUrgent
+                          ? 'border-rose-200 bg-rose-50/70'
+                          : 'border-amber-200 bg-amber-50/60'
+                      }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-navy-900 truncate">
-                          {student?.full_name ?? 'Student'}
-                        </span>
-                        <StatusBadge label="Pending" tone="amber" dot />
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold text-navy-900">{s.full_name}</p>
+                        <p className="truncate text-[11px] text-slate-500">
+                          {s.parent_name} · {s.country}
+                        </p>
                       </div>
-                      <p className="mt-1 text-xs text-slate-600 line-clamp-1">{hw.title}</p>
-                      <p className="mt-1 text-[11px] text-slate-400">
-                        Submitted {formatDate(hw.submitted_at)} · {hw.file_size_mb} MB
-                      </p>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <StatusBadge
+                          label={`${s.balance_classes} cls`}
+                          tone={isUrgent ? 'red' : 'amber'}
+                          dot
+                        />
+                        <a
+                          href={buildWhatsAppReminderUrl(
+                            s.parent_phone,
+                            s.full_name,
+                            s.balance_classes,
+                            s.fee_plan,
+                          )}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                        >
+                          <MessageCircle className="h-3 w-3" />
+                          WA
+                        </a>
+                      </div>
                     </div>
                   );
                 })
               )}
             </div>
+          </div>
+        </div>
+
+        <div className="card p-5">
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-sm font-semibold text-navy-900">Homework Awaiting Review</h3>
+            <Link to="/homework" className="text-xs font-medium text-gold-700 hover:underline">
+              Open queue →
+            </Link>
+          </div>
+          <div className="grid gap-3 md:grid-cols-3">
+            {pendingHw.length === 0 ? (
+              <p className="text-xs text-slate-500 py-6 text-center md:col-span-3">All caught up!</p>
+            ) : (
+              pendingHw.map((hw) => {
+                const student = students.find((s) => s.id === hw.student_id);
+                return (
+                  <div
+                    key={hw.id}
+                    className="rounded-xl border border-slate-100 bg-slate-50/70 p-3.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-navy-900 truncate">
+                        {student?.full_name ?? 'Student'}
+                      </span>
+                      <StatusBadge label="Pending" tone="amber" dot />
+                    </div>
+                    <p className="mt-1 text-xs text-slate-600 line-clamp-1">{hw.title}</p>
+                    <p className="mt-1 text-[11px] text-slate-400">
+                      Submitted {formatDate(hw.submitted_at)} · {hw.file_size_mb} MB
+                    </p>
+                  </div>
+                );
+              })
+            )}
           </div>
         </div>
       </div>
@@ -360,9 +427,11 @@ export function DashboardPage() {
   const paidRevenueINR = payments
     .filter((p) => p.status === 'paid')
     .reduce((sum, p) => sum + p.inr_equivalent, 0);
-  const lowBalanceStudents = students.filter(
-    (s) => s.status === 'active' && s.balance_classes <= settings.lowBalanceThreshold,
-  );
+  const renewalsNeeded = students
+    .filter((s) => s.balance_classes <= 2)
+    .sort((a, b) => a.balance_classes - b.balance_classes);
+  const urgentRenewals = renewalsNeeded.filter((s) => s.balance_classes <= 0);
+  const warningRenewals = renewalsNeeded.filter((s) => s.balance_classes > 0);
   const activeLeads = leads.filter((l) => !['enrolled', 'lost'].includes(l.stage));
   const leadStageChart = [
     { stage: 'New', count: leads.filter((l) => l.stage === 'new').length },
@@ -378,12 +447,13 @@ export function DashboardPage() {
         <div>
           <h2 className="text-xl font-bold text-navy-900">Academy Command Center</h2>
           <p className="text-sm text-slate-500">
-            Executive overview scaled for 2 Master Admins · 15 Coaches · 300 Active Students.
+            Live academy overview: {coaches.filter((c) => c.active).length} active coaches ·{' '}
+            {students.length} enrolled students.
           </p>
         </div>
         <div className="flex flex-wrap gap-2.5">
-          <Link to="/students" className="btn-secondary">
-            Manage Roster
+          <Link to="/students?balance=renewals" className="btn-secondary">
+            Renewals Needed ({renewalsNeeded.length})
           </Link>
           <Link to="/leads" className="btn-gold">
             Review Leads ({activeLeads.length})
@@ -394,18 +464,18 @@ export function DashboardPage() {
       {/* KPI Cards */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
-          label="Active Students"
-          value={300}
-          trend="+14%"
-          subtext={`${students.length} in current preview`}
+          label="Total Students"
+          value={students.length}
+          trend={`${students.filter((s) => s.status === 'active').length} active`}
+          subtext={`${coaches.length} coaches on roster`}
           icon={Users}
           accent="navy"
         />
         <StatCard
           label="Monthly Revenue (INR)"
-          value={formatINRCompact(1890000)}
-          trend="+7.4%"
-          subtext={`${formatCurrency(paidRevenueINR)} logged in sample`}
+          value={formatINRCompact(980000)}
+          trend="+7.7%"
+          subtext={`${formatCurrency(paidRevenueINR)} recent sample`}
           icon={IndianRupee}
           accent="gold"
         />
@@ -413,16 +483,18 @@ export function DashboardPage() {
           label="Avg. Attendance"
           value="95%"
           trend="+2%"
-          subtext={`${coaches.filter((c) => c.active).length} active coaches shown`}
+          subtext={`${coaches.filter((c) => c.active).length} active coaches`}
           icon={CheckCircle2}
           accent="green"
         />
         <StatCard
-          label="Low Balance Alerts"
-          value={lowBalanceStudents.length}
-          subtext={`≤ ${settings.lowBalanceThreshold} classes left`}
+          label="Renewals Needed"
+          value={renewalsNeeded.length}
+          trend={`${urgentRenewals.length} urgent ≤0`}
+          trendPositive={urgentRenewals.length === 0}
+          subtext={`${warningRenewals.length} low (1–2 cls)`}
           icon={AlertTriangle}
-          accent={lowBalanceStudents.length > 0 ? 'amber' : 'green'}
+          accent={urgentRenewals.length > 0 ? 'rose' : renewalsNeeded.length > 0 ? 'amber' : 'green'}
         />
       </div>
 
@@ -508,7 +580,7 @@ export function DashboardPage() {
 
       {/* Charts Row 2 + Operational Alerts */}
       <div className="grid gap-6 lg:grid-cols-12">
-        <div className="card p-5 lg:col-span-5">
+        <div className="card p-5 lg:col-span-4">
           <div className="flex items-center justify-between mb-3">
             <h3 className="text-sm font-semibold text-navy-900 flex items-center gap-2">
               <Target className="h-4 w-4 text-gold-600" />
@@ -541,34 +613,71 @@ export function DashboardPage() {
           </div>
         </div>
 
-        <div className="card p-5 lg:col-span-4">
+        <div className="card p-5 lg:col-span-5">
           <div className="flex items-center justify-between mb-3">
-            <h3 className="text-sm font-semibold text-navy-900 flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4 text-amber-500" />
-              Low Class Balance Renewals
-            </h3>
-            <Link to="/students" className="text-xs font-medium text-gold-700 hover:underline">
-              View all →
+            <div>
+              <h3 className="text-sm font-semibold text-navy-900 flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 text-rose-500" />
+                Renewals Needed
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                <span className="font-semibold text-rose-600">{urgentRenewals.length} urgent (≤0)</span>{' '}
+                · <span className="font-semibold text-amber-700">{warningRenewals.length} low (1–2)</span>
+              </p>
+            </div>
+            <Link
+              to="/students?balance=renewals"
+              className="text-xs font-medium text-gold-700 hover:underline whitespace-nowrap"
+            >
+              Filter all →
             </Link>
           </div>
-          <div className="space-y-2.5">
-            {lowBalanceStudents.length === 0 ? (
-              <p className="text-xs text-slate-500 py-8 text-center">No low-balance students!</p>
+          <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+            {renewalsNeeded.length === 0 ? (
+              <p className="text-xs text-slate-500 py-8 text-center">No renewals needed!</p>
             ) : (
-              lowBalanceStudents.map((s) => (
-                <div
-                  key={s.id}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-amber-100 bg-amber-50/60 px-3 py-2.5"
-                >
-                  <div className="min-w-0">
-                    <p className="truncate text-xs font-semibold text-navy-900">{s.full_name}</p>
-                    <p className="truncate text-[11px] text-slate-500">
-                      {s.parent_name} · {s.country}
-                    </p>
+              renewalsNeeded.slice(0, 7).map((s) => {
+                const isUrgent = s.balance_classes <= 0;
+                return (
+                  <div
+                    key={s.id}
+                    className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 ${
+                      isUrgent
+                        ? 'border-rose-200 bg-rose-50/70'
+                        : 'border-amber-200 bg-amber-50/60'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-semibold text-navy-900">{s.full_name}</p>
+                      <p className="truncate text-[11px] text-slate-500">
+                        {s.parent_name} · {s.country}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <StatusBadge
+                        label={`${s.balance_classes} cls`}
+                        tone={isUrgent ? 'red' : 'amber'}
+                        dot
+                      />
+                      <a
+                        href={buildWhatsAppReminderUrl(
+                          s.parent_phone,
+                          s.full_name,
+                          s.balance_classes,
+                          s.fee_plan,
+                        )}
+                        target="_blank"
+                        rel="noreferrer"
+                        title={`Send WhatsApp reminder to ${s.parent_name}`}
+                        className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                      >
+                        <MessageCircle className="h-3 w-3" />
+                        WA
+                      </a>
+                    </div>
                   </div>
-                  <StatusBadge label={`${s.balance_classes} left`} tone="amber" dot />
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>
@@ -584,7 +693,7 @@ export function DashboardPage() {
             </Link>
           </div>
           <div className="space-y-2.5">
-            {payments.slice(0, 4).map((p) => {
+            {payments.slice(0, 5).map((p) => {
               const stu = students.find((s) => s.id === p.student_id);
               return (
                 <div key={p.id} className="flex items-center justify-between gap-2 text-xs">

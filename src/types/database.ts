@@ -1,11 +1,10 @@
 export type UserRole = 'master_admin' | 'coach' | 'student';
 
 export type ClassType =
-  | 'one_on_one'
-  | 'small_group'
-  | 'batch_beginner'
-  | 'batch_intermediate'
-  | 'tournament_prep';
+  | 'offline_group'
+  | 'online_group_8'
+  | 'online_group_4'
+  | 'one_on_one';
 
 export type StudentStatus = 'active' | 'paused' | 'trial' | 'inactive' | 'graduated';
 
@@ -17,7 +16,8 @@ export type AttendanceStatus =
   | 'present'
   | 'absent_excused'
   | 'absent_unexcused'
-  | 'rescheduled';
+  | 'rescheduled'
+  | 'holiday';
 
 export type PaymentMode =
   | 'upi'

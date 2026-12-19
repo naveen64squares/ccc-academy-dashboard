@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { CalendarClock, Clock, ExternalLink, Plus, Users } from 'lucide-react';
+import { CalendarClock, Clock, ExternalLink, IndianRupee, Plus, Users } from 'lucide-react';
 import { Modal } from '../components/Modal';
 import { StatusBadge } from '../components/StatusBadge';
 import { useAcademyData } from '../context/AcademyDataContext';
 import { useAuth } from '../context/AuthContext';
-import { CLASS_TYPE_LABELS } from '../lib/format';
+import { CLASS_TYPE_LABELS, CLASS_TYPE_PRICING } from '../lib/format';
 import type { ClassType } from '../types/database';
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -27,11 +27,11 @@ export function BatchesPage() {
 
   const [form, setForm] = useState({
     name: '',
-    class_type: 'small_group' as ClassType,
+    class_type: 'offline_group' as ClassType,
     coach_id: coaches[0]?.id ?? '',
-    schedule_days: ['Tue', 'Thu'] as string[],
-    schedule_time_ist: '19:00 - 20:00 IST',
-    max_students: '8',
+    schedule_days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as string[],
+    schedule_time_ist: '5:30 PM – 7:00 PM IST',
+    max_students: '30',
     meeting_link: '',
   });
 
@@ -41,6 +41,31 @@ export function BatchesPage() {
       schedule_days: prev.schedule_days.includes(day)
         ? prev.schedule_days.filter((d) => d !== day)
         : [...prev.schedule_days, day],
+    }));
+  };
+
+  const handleClassTypeChange = (nextType: ClassType) => {
+    setForm((prev) => ({
+      ...prev,
+      class_type: nextType,
+      schedule_days:
+        nextType === 'offline_group'
+          ? ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+          : nextType === 'online_group_8'
+            ? ['Tue', 'Thu']
+            : nextType === 'online_group_4'
+              ? ['Sat', 'Sun']
+              : prev.schedule_days,
+      schedule_time_ist:
+        nextType === 'offline_group' ? '5:30 PM – 7:00 PM IST' : prev.schedule_time_ist,
+      max_students:
+        nextType === 'online_group_8'
+          ? '8'
+          : nextType === 'online_group_4'
+            ? '4'
+            : nextType === 'offline_group'
+              ? '30'
+              : '1',
     }));
   };
 
@@ -64,9 +89,9 @@ export function BatchesPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-navy-900">Batches &amp; Weekly Schedule</h2>
+          <h2 className="text-xl font-bold text-navy-900">Batches &amp; Program Pricing</h2>
           <p className="text-sm text-slate-500">
-            All batch times standardized in IST for global timezone coordination.
+            Official Coimbatore Chess Centre class formats, schedules (IST), and live seat utilization.
           </p>
         </div>
         {isAdmin && (
@@ -77,22 +102,58 @@ export function BatchesPage() {
         )}
       </div>
 
+      {/* Official Program Structures & Default Pricing Strip */}
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {(['offline_group', 'online_group_8', 'online_group_4', 'one_on_one'] as ClassType[]).map(
+          (type) => {
+            const info = CLASS_TYPE_PRICING[type];
+            const count = students.filter((s) => s.class_type === type).length;
+            return (
+              <div
+                key={type}
+                className="card p-4 border-l-4 border-l-gold-500 flex flex-col justify-between gap-2"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-xs font-bold text-navy-900">{CLASS_TYPE_LABELS[type]}</span>
+                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                    {count} students
+                  </span>
+                </div>
+                <p className="text-sm font-bold text-gold-700 flex items-center gap-1">
+                  <IndianRupee className="h-3.5 w-3.5 shrink-0" />
+                  {info.defaultFeeLabel.replace('₹', '')}
+                </p>
+                <p className="text-[11px] text-slate-500">{info.scheduleHint}</p>
+              </div>
+            );
+          },
+        )}
+      </div>
+
+      {/* Batch Cards */}
       <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
         {visibleBatches.map((batch) => {
           const coach = coaches.find((c) => c.id === batch.coach_id);
-          const pct = Math.min(100, Math.round((batch.enrolled_count / batch.max_students) * 100));
+          const actualEnrolled = students.filter((s) => s.primary_batch_id === batch.id).length;
+          const pct = Math.min(100, Math.round((actualEnrolled / batch.max_students) * 100));
+          const pricing = CLASS_TYPE_PRICING[batch.class_type];
           return (
             <div key={batch.id} className="card p-5 flex flex-col justify-between gap-4">
               <div>
                 <div className="flex items-start justify-between gap-3">
                   <StatusBadge label={CLASS_TYPE_LABELS[batch.class_type]} tone="gold" />
-                  <StatusBadge label={batch.active ? 'Running' : 'Paused'} tone={batch.active ? 'green' : 'slate'} dot />
+                  <StatusBadge
+                    label={batch.active ? 'Running' : 'Paused'}
+                    tone={batch.active ? 'green' : 'slate'}
+                    dot
+                  />
                 </div>
 
                 <h3 className="mt-3 text-base font-bold text-navy-900">{batch.name}</h3>
                 <p className="mt-1 text-xs text-slate-500">
                   Coach: {coach ? `${coach.title ? coach.title + ' ' : ''}${coach.name}` : 'Unassigned'}
                 </p>
+                <p className="mt-1 text-xs font-semibold text-gold-700">{pricing.defaultFeeLabel}</p>
 
                 <div className="mt-4 space-y-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-700">
                   <div className="flex items-center gap-2">
@@ -118,7 +179,7 @@ export function BatchesPage() {
                   <div className="flex items-center justify-between text-[11px] font-medium text-slate-600 mb-1">
                     <span className="flex items-center gap-1">
                       <Users className="h-3.5 w-3.5" />
-                      {batch.enrolled_count} / {batch.max_students} enrolled
+                      {actualEnrolled} / {batch.max_students} enrolled
                     </span>
                     <span>{pct}% full</span>
                   </div>
@@ -143,7 +204,7 @@ export function BatchesPage() {
                     <ExternalLink className="h-3.5 w-3.5" />
                   </a>
                 ) : (
-                  <span className="text-xs text-slate-400">No meeting link</span>
+                  <span className="text-xs text-slate-500 font-medium">In-person · Academy Hall</span>
                 )}
               </div>
             </div>
@@ -155,7 +216,7 @@ export function BatchesPage() {
         open={showAdd}
         onClose={() => setShowAdd(false)}
         title="Create New Batch"
-        subtitle="Configure schedule days, IST time slot, and capacity."
+        subtitle="Select an academy program format to auto-fill standard schedule & seat limits."
       >
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
@@ -165,15 +226,15 @@ export function BatchesPage() {
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
               className="input-field"
-              placeholder="e.g. Weekend Rooks Intermediate"
+              placeholder="e.g. Online 4 — Evening Tactics Pod"
             />
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <label className="label-text">Class Type</label>
+              <label className="label-text">Program Format</label>
               <select
                 value={form.class_type}
-                onChange={(e) => setForm({ ...form, class_type: e.target.value as ClassType })}
+                onChange={(e) => handleClassTypeChange(e.target.value as ClassType)}
                 className="input-field"
               >
                 {Object.entries(CLASS_TYPE_LABELS).map(([k, v]) => (
@@ -190,12 +251,14 @@ export function BatchesPage() {
                 onChange={(e) => setForm({ ...form, coach_id: e.target.value })}
                 className="input-field"
               >
-                {coaches.filter((c) => c.active).map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.title ? `${c.title} ` : ''}
-                    {c.name}
-                  </option>
-                ))}
+                {coaches
+                  .filter((c) => c.active)
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.title ? `${c.title} ` : ''}
+                      {c.name}
+                    </option>
+                  ))}
               </select>
             </div>
           </div>
@@ -241,7 +304,7 @@ export function BatchesPage() {
             </div>
           </div>
           <div>
-            <label className="label-text">Meeting Link (Optional)</label>
+            <label className="label-text">Meeting Link (Optional — leave blank for Offline)</label>
             <input
               type="url"
               value={form.meeting_link}

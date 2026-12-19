@@ -44,10 +44,12 @@ interface AcademyDataContextValue {
   settings: AcademySettings;
   addStudent: (student: Omit<Student, 'id' | 'student_code'>) => void;
   updateStudentStatus: (id: string, status: Student['status']) => void;
+  adjustStudentBalance: (id: string, delta: number) => void;
   addCoach: (coach: Omit<Coach, 'id' | 'created_at'>) => void;
   toggleCoachActive: (id: string) => void;
   addBatch: (batch: Omit<Batch, 'id' | 'enrolled_count'>) => void;
   logAttendance: (entry: Omit<AttendanceLog, 'id' | 'created_at'>) => void;
+  logBulkAttendance: (entries: Array<Omit<AttendanceLog, 'id' | 'created_at'>>) => void;
   recordPayment: (payment: Omit<Payment, 'id' | 'created_at' | 'inr_equivalent' | 'receipt_ref'>) => void;
   submitHomework: (hw: Omit<HomeworkSubmission, 'id' | 'submitted_at' | 'status'>) => void;
   reviewHomework: (id: string, status: HomeworkStatus, feedback: string) => void;
@@ -77,16 +79,22 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
     supportEmail: 'hello@coimbatorechesscentre.com',
     defaultTimezone: 'Asia/Kolkata',
     baseCurrency: 'INR',
-    lowBalanceThreshold: 3,
+    lowBalanceThreshold: 2,
   });
 
   const addStudent = (student: Omit<Student, 'id' | 'student_code'>) => {
-    const code = `CCC-2026-${String(100 + students.length + 1).padStart(3, '0')}`;
+    const code = `CCC-2026-${String(students.length + 1).padStart(3, '0')}`;
     setStudents((prev) => [{ ...student, id: uid('stu'), student_code: code }, ...prev]);
   };
 
   const updateStudentStatus = (id: string, status: Student['status']) => {
     setStudents((prev) => prev.map((s) => (s.id === id ? { ...s, status } : s)));
+  };
+
+  const adjustStudentBalance = (id: string, delta: number) => {
+    setStudents((prev) =>
+      prev.map((s) => (s.id === id ? { ...s, balance_classes: s.balance_classes + delta } : s)),
+    );
   };
 
   const addCoach = (coach: Omit<Coach, 'id' | 'created_at'>) => {
@@ -109,13 +117,59 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
     };
     setAttendance((prev) => [created, ...prev]);
 
-    if (entry.classes_deducted > 0) {
+    // Allow negative balance so overdue renewals are highlighted immediately
+    if (entry.classes_deducted !== 0) {
       setStudents((prev) =>
         prev.map((s) =>
           s.id === entry.student_id
-            ? { ...s, balance_classes: Math.max(0, s.balance_classes - entry.classes_deducted) }
+            ? { ...s, balance_classes: s.balance_classes - entry.classes_deducted }
             : s,
         ),
+      );
+    }
+  };
+
+  const logBulkAttendance = (entries: Array<Omit<AttendanceLog, 'id' | 'created_at'>>) => {
+    if (entries.length === 0) return;
+
+    const now = new Date().toISOString();
+    const balanceDeltas = new Map<string, number>();
+
+    setAttendance((prev) => {
+      const next = [...prev];
+      const newLogs: AttendanceLog[] = [];
+
+      for (const entry of entries) {
+        const existingIdx = next.findIndex(
+          (l) => l.student_id === entry.student_id && l.session_date === entry.session_date,
+        );
+        if (existingIdx >= 0) {
+          const oldDeducted = next[existingIdx].classes_deducted;
+          const delta = entry.classes_deducted - oldDeducted;
+          if (delta !== 0) {
+            balanceDeltas.set(entry.student_id, (balanceDeltas.get(entry.student_id) ?? 0) + delta);
+          }
+          next[existingIdx] = { ...next[existingIdx], ...entry };
+        } else {
+          if (entry.classes_deducted !== 0) {
+            balanceDeltas.set(
+              entry.student_id,
+              (balanceDeltas.get(entry.student_id) ?? 0) + entry.classes_deducted,
+            );
+          }
+          newLogs.push({ ...entry, id: uid('att'), created_at: now });
+        }
+      }
+
+      return [...newLogs, ...next];
+    });
+
+    if (balanceDeltas.size > 0) {
+      setStudents((prev) =>
+        prev.map((s) => {
+          const delta = balanceDeltas.get(s.id);
+          return delta ? { ...s, balance_classes: s.balance_classes - delta } : s;
+        }),
       );
     }
   };
@@ -192,10 +246,12 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         settings,
         addStudent,
         updateStudentStatus,
+        adjustStudentBalance,
         addCoach,
         toggleCoachActive,
         addBatch,
         logAttendance,
+        logBulkAttendance,
         recordPayment,
         submitHomework,
         reviewHomework,

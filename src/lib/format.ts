@@ -79,11 +79,40 @@ export const ROLE_LABELS: Record<UserRole, string> = {
 };
 
 export const CLASS_TYPE_LABELS: Record<ClassType, string> = {
-  one_on_one: '1-on-1 Private',
-  small_group: 'Small Group',
-  batch_beginner: 'Beginner Batch',
-  batch_intermediate: 'Intermediate Batch',
-  tournament_prep: 'Tournament Prep',
+  offline_group: 'Offline Group',
+  online_group_8: 'Online Group of 8',
+  online_group_4: 'Online Group of 4',
+  one_on_one: 'Private 1-on-1',
+};
+
+export const CLASS_TYPE_PRICING: Record<
+  ClassType,
+  { scheduleHint: string; defaultFeeLabel: string; classesIncluded: number; defaultInr: number }
+> = {
+  offline_group: {
+    scheduleHint: 'Mon–Sat, 5:30 PM – 7:00 PM IST',
+    defaultFeeLabel: '₹1,600 / month',
+    classesIncluded: 24,
+    defaultInr: 1600,
+  },
+  online_group_8: {
+    scheduleHint: 'Online cohort · max 8 students',
+    defaultFeeLabel: '₹1,500 / month',
+    classesIncluded: 8,
+    defaultInr: 1500,
+  },
+  online_group_4: {
+    scheduleHint: 'Small pod · max 4 students',
+    defaultFeeLabel: '₹3,500 / 8 classes',
+    classesIncluded: 8,
+    defaultInr: 3500,
+  },
+  one_on_one: {
+    scheduleHint: 'Dedicated titled coach',
+    defaultFeeLabel: '₹6,400 (or USD 75) / 8 classes',
+    classesIncluded: 8,
+    defaultInr: 6400,
+  },
 };
 
 export const STUDENT_STATUS_LABELS: Record<StudentStatus, string> = {
@@ -96,10 +125,33 @@ export const STUDENT_STATUS_LABELS: Record<StudentStatus, string> = {
 
 export const ATTENDANCE_STATUS_LABELS: Record<AttendanceStatus, string> = {
   present: 'Present',
-  absent_excused: 'Excused',
+  absent_excused: 'Absent (Excused)',
   absent_unexcused: 'Absent',
   rescheduled: 'Rescheduled',
+  holiday: 'Holiday',
 };
+
+export function sanitizeWhatsAppPhone(phone: string): string {
+  return phone.replace(/[^\d]/g, '');
+}
+
+export function buildWhatsAppReminderUrl(
+  phone: string,
+  studentName: string,
+  balanceClasses: number,
+  feePlan?: string,
+): string {
+  const digits = sanitizeWhatsAppPhone(phone);
+  const balanceText =
+    balanceClasses < 0
+      ? `a negative balance of ${balanceClasses} classes (${Math.abs(balanceClasses)} overdue)`
+      : balanceClasses === 0
+        ? '0 classes remaining'
+        : `${balanceClasses} class${balanceClasses === 1 ? '' : 'es'} remaining`;
+  const planPart = feePlan ? ` under the ${feePlan} plan` : '';
+  const message = `Namaste from Coimbatore Chess Centre! Gentle reminder that ${studentName} currently has ${balanceText}${planPart}. Please let us know if you would like the renewal fee link so upcoming classes continue without interruption. Thank you!`;
+  return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+}
 
 export const PAYMENT_MODE_LABELS: Record<PaymentMode, string> = {
   upi: 'UPI',
