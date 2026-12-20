@@ -51,6 +51,8 @@ interface AcademyDataContextValue {
   isLiveMode: boolean;
   loadingCoaches: boolean;
   coachesError: string | null;
+  loadingStudents: boolean;
+  studentsError: string | null;
   refreshCoaches: () => Promise<void>;
   refreshStudents: () => Promise<void>;
   addStudent: (student: Omit<Student, 'id' | 'student_code'>) => Promise<{ error: string | null }>;
@@ -114,6 +116,8 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
   );
   const [loadingCoaches, setLoadingCoaches] = useState<boolean>(false);
   const [coachesError, setCoachesError] = useState<string | null>(null);
+  const [loadingStudents, setLoadingStudents] = useState<boolean>(false);
+  const [studentsError, setStudentsError] = useState<string | null>(null);
   const [settings, setSettings] = useState<AcademySettings>({
     academyName: 'Coimbatore Chess Centre',
     domain: 'coimbatorechesscentre.com',
@@ -163,6 +167,8 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
       setCompletedPuzzleIds(['puz-1']);
       setCoachesError(null);
       setLoadingCoaches(false);
+      setStudentsError(null);
+      setLoadingStudents(false);
       return;
     }
 
@@ -177,6 +183,8 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
       setLeads([]);
       setPuzzles([]);
       setCompletedPuzzleIds([]);
+      setStudentsError(null);
+      setLoadingStudents(false);
       return;
     }
 
@@ -184,6 +192,8 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
     const loadAllFromSupabase = async () => {
       setLoadingCoaches(true);
       setCoachesError(null);
+      setLoadingStudents(true);
+      setStudentsError(null);
 
       const [
         coachesRes,
@@ -211,13 +221,21 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
 
       setLoadingCoaches(false);
       if (coachesRes.error) {
+        console.error('[Supabase] Failed to fetch coaches:', coachesRes.error);
         setCoachesError(coachesRes.error.message);
         setCoaches([]);
       } else {
         setCoaches((coachesRes.data as Coach[]) ?? []);
       }
 
-      setStudents((studentsRes.data as Student[]) ?? []);
+      setLoadingStudents(false);
+      if (studentsRes.error) {
+        console.error('[Supabase] Failed to fetch students:', studentsRes.error);
+        setStudentsError(studentsRes.error.message);
+        setStudents([]);
+      } else {
+        setStudents((studentsRes.data as Student[]) ?? []);
+      }
       setBatches(
         ((batchesRes.data as Array<Omit<Batch, 'enrolled_count'>>) ?? []).map((b) => ({
           ...b,
@@ -243,50 +261,69 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
     const client = supabase;
     if (!isLiveMode || !client) {
       setStudents(INITIAL_STUDENTS);
+      setStudentsError(null);
       return;
     }
+    setLoadingStudents(true);
+    setStudentsError(null);
     const { data, error } = await client
       .from('students')
       .select('*')
       .order('created_at', { ascending: false });
-    if (!error && data) {
-      setStudents(data as Student[]);
+    setLoadingStudents(false);
+
+    if (error) {
+      console.error('[Supabase] Failed to fetch students:', error);
+      setStudentsError(error.message);
+      setStudents([]);
+      return;
     }
+    setStudents((data as Student[]) ?? []);
   }, [isLiveMode]);
+
+  const generateNextStudentCode = () => {
+    const maxExisting = students.reduce((max, s) => {
+      const m = s.student_code?.match(/CCC-\d{4}-(\d+)/);
+      const n = m ? Number(m[1]) : 0;
+      return n > max ? n : max;
+    }, 0);
+    return `CCC-${new Date().getFullYear()}-${String(maxExisting + 1).padStart(3, '0')}`;
+  };
 
   const addStudent = async (
     student: Omit<Student, 'id' | 'student_code'>,
   ): Promise<{ error: string | null }> => {
-    const code = `CCC-2026-${String(students.length + 1).padStart(3, '0')}`;
+    const code = generateNextStudentCode();
     const client = supabase;
     if (isLiveMode && client) {
-      const { error } = await client.from('students').insert([
-        {
-          student_code: code,
-          full_name: student.full_name,
-          email: student.email,
-          phone: student.phone ?? null,
-          parent_name: student.parent_name?.trim() || null,
-          parent_email: student.parent_email ?? null,
-          parent_phone: student.parent_phone,
-          country: student.country,
-          timezone: student.timezone,
-          currency: student.currency,
-          age: student.age ?? null,
-          fide_or_lichess_rating: student.fide_or_lichess_rating ?? null,
-          assigned_coach_id: student.assigned_coach_id || null,
-          primary_batch_id: student.primary_batch_id || null,
-          class_type: student.class_type,
-          fee_plan_id: student.fee_plan_id || null,
-          fee_plan: student.fee_plan,
-          balance_classes: student.balance_classes,
-          status: student.status,
-          joined_at: student.joined_at,
-          notes: student.notes ?? null,
-        },
-      ]);
+      const insertPayload = {
+        student_code: code,
+        full_name: student.full_name.trim(),
+        email: student.email.trim(),
+        phone: student.phone?.trim() || null,
+        parent_name: student.parent_name?.trim() || null,
+        parent_email: student.parent_email?.trim() || null,
+        parent_phone: student.parent_phone.trim(),
+        country: student.country.trim() || 'India',
+        timezone: student.timezone || 'Asia/Kolkata',
+        currency: student.currency || 'INR',
+        age: student.age ?? null,
+        fide_or_lichess_rating: student.fide_or_lichess_rating ?? null,
+        assigned_coach_id: student.assigned_coach_id || null,
+        primary_batch_id: student.primary_batch_id || null,
+        class_type: student.class_type,
+        fee_plan_id: student.fee_plan_id || null,
+        fee_plan: student.fee_plan,
+        balance_classes: Number.isFinite(student.balance_classes) ? student.balance_classes : 0,
+        status: student.status || 'active',
+        joined_at: student.joined_at || new Date().toISOString().slice(0, 10),
+        notes: student.notes?.trim() || null,
+      };
+
+      const { error } = await client.from('students').insert([insertPayload]).select('*').single();
       if (error) {
-        return { error: error.message };
+        console.error('[Supabase] Failed to insert student:', error, insertPayload);
+        return { error: `${error.message}${error.details ? ` (${error.details})` : ''}` };
       }
       await refreshStudents();
       return { error: null };
@@ -319,9 +356,15 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         payload.fee_plan_id = payload.fee_plan_id || null;
       }
 
-      const { error } = await client.from('students').update(payload).eq('id', id);
+      const { error } = await client
+        .from('students')
+        .update(payload)
+        .eq('id', id)
+        .select('*')
+        .single();
       if (error) {
-        return { error: error.message };
+        console.error('[Supabase] Failed to update student:', error, payload);
+        return { error: `${error.message}${error.details ? ` (${error.details})` : ''}` };
       }
       await refreshStudents();
       return { error: null };
@@ -744,6 +787,8 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         isLiveMode,
         loadingCoaches,
         coachesError,
+        loadingStudents,
+        studentsError,
         refreshCoaches,
         refreshStudents,
         addStudent,

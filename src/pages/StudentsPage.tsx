@@ -93,6 +93,9 @@ export function StudentsPage() {
     feePlans,
     attendance,
     homework,
+    loadingStudents,
+    studentsError,
+    refreshStudents,
     addStudent,
     updateStudent,
     updateStudentStatus,
@@ -116,6 +119,7 @@ export function StudentsPage() {
   const [saving, setSaving] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [errorToast, setErrorToast] = useState<string | null>(null);
 
   const isAdmin = user?.role === 'master_admin';
   const coachId = user?.linked_coach_id ?? 'coach-1';
@@ -307,6 +311,8 @@ export function StudentsPage() {
       setSaving(false);
       if (error) {
         setModalError(`Failed to update student: ${error}`);
+        setErrorToast(`Could not update ${payload.full_name}: ${error}`);
+        setTimeout(() => setErrorToast(null), 6000);
         return;
       }
       setShowModal(false);
@@ -323,6 +329,8 @@ export function StudentsPage() {
     setSaving(false);
     if (error) {
       setModalError(`Failed to enroll student: ${error}`);
+      setErrorToast(`Could not save ${payload.full_name}: ${error}`);
+      setTimeout(() => setErrorToast(null), 6000);
       return;
     }
     setShowModal(false);
@@ -367,6 +375,24 @@ export function StudentsPage() {
         <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800">
           <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
           {toast}
+        </div>
+      )}
+
+      {(studentsError || errorToast) && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-800">
+          <span className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
+            {errorToast || `Failed to load students from Supabase: ${studentsError}`}
+          </span>
+          {studentsError && (
+            <button
+              type="button"
+              onClick={() => void refreshStudents()}
+              className="rounded-md bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-700 ring-1 ring-rose-200 hover:bg-rose-100"
+            >
+              Retry
+            </button>
+          )}
         </div>
       )}
 
@@ -515,16 +541,30 @@ export function StudentsPage() {
 
       {/* Table */}
       <div className="card overflow-hidden">
-        {pageStudents.length === 0 ? (
+        {loadingStudents ? (
+          <div className="py-12 text-center text-sm text-slate-500">
+            Loading students from Supabase…
+          </div>
+        ) : pageStudents.length === 0 ? (
           <div className="p-6">
             <EmptyState
               icon={Users}
-              title="No students match these filters"
-              description="Try adjusting your search term or resetting the active filters."
+              title={
+                scopedStudents.length === 0
+                  ? 'No students enrolled yet'
+                  : 'No students match these filters'
+              }
+              description={
+                scopedStudents.length === 0
+                  ? 'Click "Add Student" to enroll your first student into Supabase.'
+                  : 'Try adjusting your search term or resetting the active filters.'
+              }
               action={
-                <button type="button" onClick={clearAllFilters} className="btn-secondary text-xs">
-                  Clear All Filters
-                </button>
+                scopedStudents.length > 0 ? (
+                  <button type="button" onClick={clearAllFilters} className="btn-secondary text-xs">
+                    Clear All Filters
+                  </button>
+                ) : undefined
               }
             />
           </div>
