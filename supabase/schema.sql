@@ -200,7 +200,9 @@ create table if not exists public.attendance_logs (
   classes_deducted numeric(4, 2) not null default 1 check (classes_deducted >= 0),
   notes text,
   recorded_by uuid references public.profiles (id) on delete set null,
-  created_at timestamptz not null default now()
+  updated_by uuid references public.profiles (id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
 );
 
 -- 3.8 Payments
@@ -347,6 +349,10 @@ drop trigger if exists trg_leads_updated_at on public.leads;
 create trigger trg_leads_updated_at before update on public.leads
   for each row execute function public.handle_updated_at();
 
+drop trigger if exists trg_attendance_updated_at on public.attendance_logs;
+create trigger trg_attendance_updated_at before update on public.attendance_logs
+  for each row execute function public.handle_updated_at();
+
 -- 5.2 Auto-create profile when a new Supabase Auth user is created
 create or replace function public.handle_new_auth_user()
 returns trigger
@@ -375,8 +381,10 @@ create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_auth_user();
 
--- 5.3 Automatically deduct balance_classes when attendance is logged
+-- 5.3 Automatically adjust balance_classes on attendance insert AND update
 -- Allows negative balance so overdue renewals are flagged automatically.
+-- On UPDATE, applies only the difference (old.classes_deducted - new.classes_deducted)
+-- so editing a past attendance record never double-deducts.
 create or replace function public.deduct_class_balance_on_attendance()
 returns trigger
 language plpgsql
@@ -384,10 +392,18 @@ security definer
 set search_path = public
 as $$
 begin
-  if new.classes_deducted > 0 then
-    update public.students
-    set balance_classes = balance_classes - new.classes_deducted
-    where id = new.student_id;
+  if tg_op = 'INSERT' then
+    if new.classes_deducted > 0 then
+      update public.students
+      set balance_classes = balance_classes - new.classes_deducted
+      where id = new.student_id;
+    end if;
+  elsif tg_op = 'UPDATE' then
+    if new.classes_deducted <> old.classes_deducted then
+      update public.students
+      set balance_classes = balance_classes - (new.classes_deducted - old.classes_deducted)
+      where id = new.student_id;
+    end if;
   end if;
   return new;
 end;
@@ -395,7 +411,7 @@ $$;
 
 drop trigger if exists trg_attendance_deduct_balance on public.attendance_logs;
 create trigger trg_attendance_deduct_balance
-  after insert on public.attendance_logs
+  after insert or update of classes_deducted on public.attendance_logs
   for each row execute function public.deduct_class_balance_on_attendance();
 
 -- 5.4 Automatically credit balance_classes when a payment is recorded as paid
@@ -588,10 +604,13 @@ create policy "attendance_coach_select" on public.attendance_logs
     )
   );
 
+-- Coaches may only insert/update attendance for today (session_date = current_date).
+-- Past-date attendance can only be created or modified by Master Admins.
 drop policy if exists "attendance_coach_insert" on public.attendance_logs;
 create policy "attendance_coach_insert" on public.attendance_logs
   for insert with check (
     coach_id = public.current_coach_id()
+    and session_date = current_date
     and exists (
       select 1 from public.students s
       where s.id = attendance_logs.student_id and s.assigned_coach_id = public.current_coach_id()
@@ -600,8 +619,14 @@ create policy "attendance_coach_insert" on public.attendance_logs
 
 drop policy if exists "attendance_coach_update" on public.attendance_logs;
 create policy "attendance_coach_update" on public.attendance_logs
-  for update using (coach_id = public.current_coach_id())
-  with check (coach_id = public.current_coach_id());
+  for update using (
+    coach_id = public.current_coach_id()
+    and session_date = current_date
+  )
+  with check (
+    coach_id = public.current_coach_id()
+    and session_date = current_date
+  );
 
 drop policy if exists "attendance_student_select" on public.attendance_logs;
 create policy "attendance_student_select" on public.attendance_logs

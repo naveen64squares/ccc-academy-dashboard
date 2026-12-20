@@ -136,7 +136,10 @@ export interface AttendanceLog {
   status: AttendanceStatus;
   classes_deducted: number;
   notes?: string | null;
+  recorded_by?: string | null;
+  updated_by?: string | null;
   created_at: string;
+  updated_at?: string;
 }
 
 export interface Payment {

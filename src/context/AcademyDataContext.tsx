@@ -67,7 +67,14 @@ interface AcademyDataContextValue {
   deleteCoach: (coachId: string, reassignToCoachId?: string) => Promise<{ error: string | null }>;
   addBatch: (batch: Omit<Batch, 'id' | 'enrolled_count'>) => void;
   logAttendance: (entry: Omit<AttendanceLog, 'id' | 'created_at'>) => void;
-  logBulkAttendance: (entries: Array<Omit<AttendanceLog, 'id' | 'created_at'>>) => void;
+  logBulkAttendance: (
+    entries: Array<Omit<AttendanceLog, 'id' | 'created_at'>>,
+  ) => Promise<{ error: string | null }>;
+  updateAttendanceLog: (
+    id: string,
+    status: AttendanceLog['status'],
+    notes: string | null,
+  ) => Promise<{ error: string | null }>;
   recordPayment: (
     payment: Omit<Payment, 'id' | 'created_at' | 'inr_equivalent' | 'receipt_ref'> & {
       inr_equivalent?: number;
@@ -540,12 +547,88 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
     }
   };
 
-  const logBulkAttendance = (entries: Array<Omit<AttendanceLog, 'id' | 'created_at'>>) => {
-    if (entries.length === 0) return;
+  const logBulkAttendance = async (
+    entries: Array<Omit<AttendanceLog, 'id' | 'created_at'>>,
+  ): Promise<{ error: string | null }> => {
+    if (entries.length === 0) return { error: null };
 
     const now = new Date().toISOString();
+    const actorId = user?.id ?? null;
     const balanceDeltas = new Map<string, number>();
 
+    const toInsert: Array<Omit<AttendanceLog, 'id' | 'created_at'>> = [];
+    const toUpdate: Array<{ id: string; entry: Omit<AttendanceLog, 'id' | 'created_at'>; delta: number }> = [];
+
+    for (const entry of entries) {
+      const existing = attendance.find(
+        (l) => l.student_id === entry.student_id && l.session_date === entry.session_date,
+      );
+      if (existing) {
+        const delta = entry.classes_deducted - existing.classes_deducted;
+        toUpdate.push({ id: existing.id, entry, delta });
+        if (delta !== 0) {
+          balanceDeltas.set(entry.student_id, (balanceDeltas.get(entry.student_id) ?? 0) + delta);
+        }
+      } else {
+        toInsert.push(entry);
+        if (entry.classes_deducted !== 0) {
+          balanceDeltas.set(
+            entry.student_id,
+            (balanceDeltas.get(entry.student_id) ?? 0) + entry.classes_deducted,
+          );
+        }
+      }
+    }
+
+    const client = supabase;
+    if (isLiveMode && client) {
+      if (toInsert.length > 0) {
+        const { error: insertErr } = await client.from('attendance_logs').insert(
+          toInsert.map((e) => ({
+            student_id: e.student_id,
+            coach_id: e.coach_id || null,
+            batch_id: e.batch_id || null,
+            session_date: e.session_date,
+            status: e.status,
+            classes_deducted: e.classes_deducted,
+            notes: e.notes ?? null,
+            recorded_by: actorId,
+            updated_by: actorId,
+          })),
+        );
+        if (insertErr) {
+          console.error('[Supabase] Failed to insert attendance:', insertErr);
+          return { error: insertErr.message };
+        }
+      }
+
+      for (const u of toUpdate) {
+        const { error: updErr } = await client
+          .from('attendance_logs')
+          .update({
+            status: u.entry.status,
+            classes_deducted: u.entry.classes_deducted,
+            notes: u.entry.notes ?? null,
+            updated_by: actorId,
+            updated_at: now,
+          })
+          .eq('id', u.id);
+        if (updErr) {
+          console.error('[Supabase] Failed to update attendance:', updErr);
+          return { error: updErr.message };
+        }
+      }
+
+      const [attRes, stuRes] = await Promise.all([
+        client.from('attendance_logs').select('*').order('session_date', { ascending: false }),
+        client.from('students').select('*').order('created_at', { ascending: false }),
+      ]);
+      if (attRes.data) setAttendance(attRes.data as AttendanceLog[]);
+      if (stuRes.data) setStudents(stuRes.data as Student[]);
+      return { error: null };
+    }
+
+    // Demo mode state update (no double-deduction: only apply delta)
     setAttendance((prev) => {
       const next = [...prev];
       const newLogs: AttendanceLog[] = [];
@@ -555,20 +638,23 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
           (l) => l.student_id === entry.student_id && l.session_date === entry.session_date,
         );
         if (existingIdx >= 0) {
-          const oldDeducted = next[existingIdx].classes_deducted;
-          const delta = entry.classes_deducted - oldDeducted;
-          if (delta !== 0) {
-            balanceDeltas.set(entry.student_id, (balanceDeltas.get(entry.student_id) ?? 0) + delta);
-          }
-          next[existingIdx] = { ...next[existingIdx], ...entry };
+          next[existingIdx] = {
+            ...next[existingIdx],
+            status: entry.status,
+            classes_deducted: entry.classes_deducted,
+            notes: entry.notes ?? null,
+            updated_by: actorId,
+            updated_at: now,
+          };
         } else {
-          if (entry.classes_deducted !== 0) {
-            balanceDeltas.set(
-              entry.student_id,
-              (balanceDeltas.get(entry.student_id) ?? 0) + entry.classes_deducted,
-            );
-          }
-          newLogs.push({ ...entry, id: uid('att'), created_at: now });
+          newLogs.push({
+            ...entry,
+            id: uid('att'),
+            recorded_by: actorId,
+            updated_by: actorId,
+            created_at: now,
+            updated_at: now,
+          });
         }
       }
 
@@ -583,6 +669,72 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         }),
       );
     }
+
+    return { error: null };
+  };
+
+  const updateAttendanceLog = async (
+    id: string,
+    status: AttendanceLog['status'],
+    notes: string | null,
+  ): Promise<{ error: string | null }> => {
+    const existing = attendance.find((l) => l.id === id);
+    if (!existing) return { error: 'Attendance record not found.' };
+
+    const newDeducted = status === 'present' ? 1 : 0;
+    const delta = newDeducted - existing.classes_deducted;
+    const now = new Date().toISOString();
+    const actorId = user?.id ?? null;
+
+    const client = supabase;
+    if (isLiveMode && client) {
+      const { error } = await client
+        .from('attendance_logs')
+        .update({
+          status,
+          classes_deducted: newDeducted,
+          notes: notes?.trim() || null,
+          updated_by: actorId,
+          updated_at: now,
+        })
+        .eq('id', id);
+      if (error) {
+        console.error('[Supabase] Failed to update attendance record:', error);
+        return { error: error.message };
+      }
+
+      const [attRes, stuRes] = await Promise.all([
+        client.from('attendance_logs').select('*').order('session_date', { ascending: false }),
+        client.from('students').select('*').order('created_at', { ascending: false }),
+      ]);
+      if (attRes.data) setAttendance(attRes.data as AttendanceLog[]);
+      if (stuRes.data) setStudents(stuRes.data as Student[]);
+      return { error: null };
+    }
+
+    // Demo Mode update with exact delta balance adjustment (never double-deducts)
+    setAttendance((prev) =>
+      prev.map((l) =>
+        l.id === id
+          ? {
+              ...l,
+              status,
+              classes_deducted: newDeducted,
+              notes: notes?.trim() || null,
+              updated_by: actorId,
+              updated_at: now,
+            }
+          : l,
+      ),
+    );
+    if (delta !== 0) {
+      setStudents((prev) =>
+        prev.map((s) =>
+          s.id === existing.student_id ? { ...s, balance_classes: s.balance_classes - delta } : s,
+        ),
+      );
+    }
+    return { error: null };
   };
 
   const recordPayment = (
@@ -801,6 +953,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         addBatch,
         logAttendance,
         logBulkAttendance,
+        updateAttendanceLog,
         recordPayment,
         markPaymentPaid,
         submitHomework,

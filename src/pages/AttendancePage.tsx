@@ -1,13 +1,17 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   CalendarCheck2,
   CheckCircle2,
   ClipboardList,
   IndianRupee,
+  Lock,
+  Pencil,
   Save,
   Sun,
   Wallet,
 } from 'lucide-react';
+import { Modal } from '../components/Modal';
 import { StatusBadge } from '../components/StatusBadge';
 import { useAcademyData } from '../context/AcademyDataContext';
 import { useAuth } from '../context/AuthContext';
@@ -17,7 +21,7 @@ import {
   formatCurrency,
   formatDate,
 } from '../lib/format';
-import type { AttendanceStatus } from '../types/database';
+import type { AttendanceLog, AttendanceStatus } from '../types/database';
 
 type SheetStatus = 'present' | 'absent_unexcused' | 'rescheduled' | 'holiday';
 
@@ -48,9 +52,21 @@ const SHEET_BUTTONS: Array<{
   },
 ];
 
+function normalizeSheetStatus(status: AttendanceStatus): SheetStatus {
+  if (status === 'absent_excused') return 'absent_unexcused';
+  return status;
+}
+
 export function AttendancePage() {
   const { user } = useAuth();
-  const { attendance, students, coaches, batches, logBulkAttendance } = useAcademyData();
+  const {
+    attendance,
+    students,
+    coaches,
+    batches,
+    logBulkAttendance,
+    updateAttendanceLog,
+  } = useAcademyData();
 
   const isAdmin = user?.role === 'master_admin';
   const isCoach = user?.role === 'coach';
@@ -59,20 +75,62 @@ export function AttendancePage() {
   const studentId = user?.linked_student_id ?? 'stu-1';
 
   const canLog = isAdmin || isCoach;
+  const todayStr = new Date().toISOString().slice(0, 10);
 
   const [activeTab, setActiveTab] = useState<'sheet' | 'logs' | 'payroll'>(
     canLog ? 'sheet' : 'logs',
   );
 
   // Daily sheet state
-  const [sessionDate, setSessionDate] = useState(new Date().toISOString().slice(0, 10));
+  const [sessionDate, setSessionDate] = useState(todayStr);
   const [selectedBatchId, setSelectedBatchId] = useState<string>('all');
   const [selectedCoachId, setSelectedCoachId] = useState<string>(isCoach ? coachId : 'all');
   const [marks, setMarks] = useState<Record<string, SheetStatus>>({});
   const [notesMap, setNotesMap] = useState<Record<string, string>>({});
   const [statusFilter, setStatusFilter] = useState('all');
-  const [payrollMonth, setPayrollMonth] = useState('2026-12');
+  const [payrollMonth, setPayrollMonth] = useState(todayStr.slice(0, 7));
+  const [savingSheet, setSavingSheet] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [errorToast, setErrorToast] = useState<string | null>(null);
+
+  // Admin Edit Attendance modal state
+  const [editingLog, setEditingLog] = useState<AttendanceLog | null>(null);
+  const [editStatus, setEditStatus] = useState<AttendanceStatus>('present');
+  const [editNotes, setEditNotes] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+
+  // Enforce today-only date when switching to Coach role
+  useEffect(() => {
+    if (!isAdmin && sessionDate !== todayStr) {
+      setSessionDate(todayStr);
+    }
+  }, [isAdmin, sessionDate, todayStr]);
+
+  // Existing saved attendance records for the currently selected date
+  const existingForDate = useMemo(() => {
+    const map = new Map<string, AttendanceLog>();
+    for (const log of attendance) {
+      if (log.session_date === sessionDate) {
+        map.set(log.student_id, log);
+      }
+    }
+    return map;
+  }, [attendance, sessionDate]);
+
+  // Pre-load saved statuses and notes when changing date (or when Master Admin views a past date)
+  useEffect(() => {
+    const loadedMarks: Record<string, SheetStatus> = {};
+    const loadedNotes: Record<string, string> = {};
+    existingForDate.forEach((log, stuId) => {
+      loadedMarks[stuId] = normalizeSheetStatus(log.status);
+      if (log.notes) loadedNotes[stuId] = log.notes;
+    });
+    setMarks(loadedMarks);
+    setNotesMap(loadedNotes);
+    // Only re-seed form state when date changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionDate]);
 
   const availableBatches = useMemo(
     () => (isAdmin ? batches : batches.filter((b) => b.coach_id === coachId)),
@@ -93,17 +151,6 @@ export function AttendancePage() {
     });
   }, [students, isAdmin, coachId, selectedBatchId, selectedCoachId]);
 
-  // Existing log lookup for the currently selected date
-  const existingForDate = useMemo(() => {
-    const map = new Map<string, { status: AttendanceStatus; deducted: number }>();
-    for (const log of attendance) {
-      if (log.session_date === sessionDate) {
-        map.set(log.student_id, { status: log.status, deducted: log.classes_deducted });
-      }
-    }
-    return map;
-  }, [attendance, sessionDate]);
-
   const setAllStatus = (status: SheetStatus) => {
     const next: Record<string, SheetStatus> = { ...marks };
     for (const stu of sheetStudents.slice(0, 60)) {
@@ -112,13 +159,21 @@ export function AttendancePage() {
     setMarks(next);
   };
 
-  const pendingEntriesCount = Object.keys(marks).length;
-
-  const handleSaveSheet = () => {
-    const entries = Object.entries(marks)
+  // Compute how many rows actually have new or modified entries
+  const changedEntries = useMemo(() => {
+    return Object.entries(marks)
       .map(([stuId, status]) => {
         const stu = students.find((s) => s.id === stuId);
         if (!stu) return null;
+        const noteText = notesMap[stuId]?.trim() || null;
+        const existing = existingForDate.get(stuId);
+        if (
+          existing &&
+          normalizeSheetStatus(existing.status) === status &&
+          (existing.notes?.trim() || null) === noteText
+        ) {
+          return null;
+        }
         return {
           student_id: stu.id,
           coach_id: isCoach ? coachId : stu.assigned_coach_id ?? coaches[0]?.id ?? null,
@@ -126,22 +181,70 @@ export function AttendancePage() {
           session_date: sessionDate,
           status,
           classes_deducted: status === 'present' ? 1 : 0,
-          notes: notesMap[stuId]?.trim() || null,
+          notes: noteText,
         };
       })
       .filter((x): x is NonNullable<typeof x> => Boolean(x));
+  }, [marks, notesMap, students, existingForDate, isCoach, coachId, coaches, sessionDate]);
 
-    if (entries.length === 0) return;
+  const handleSaveSheet = async () => {
+    if (changedEntries.length === 0) return;
+    if (!isAdmin && sessionDate < todayStr) {
+      setErrorToast('Past attendance can only be updated by Master Admin.');
+      return;
+    }
 
-    const presentCount = entries.filter((e) => e.status === 'present').length;
-    logBulkAttendance(entries);
-    setMarks({});
-    setNotesMap({});
+    setSavingSheet(true);
+    setErrorToast(null);
+    const { error } = await logBulkAttendance(changedEntries);
+    setSavingSheet(false);
+
+    if (error) {
+      setErrorToast(`Failed to save attendance: ${error}`);
+      return;
+    }
+
     setToast(
-      `Saved ${entries.length} attendance entries for ${formatDate(sessionDate)}. ${presentCount} class${presentCount === 1 ? '' : 'es'} deducted from student balances.`,
+      `Saved ${changedEntries.length} attendance change${changedEntries.length === 1 ? '' : 's'} for ${formatDate(sessionDate)}. Balances adjusted accurately without double-deduction.`,
     );
     setTimeout(() => setToast(null), 4500);
   };
+
+  const openEditModal = (log: AttendanceLog) => {
+    setEditingLog(log);
+    setEditStatus(log.status);
+    setEditNotes(log.notes ?? '');
+    setEditError(null);
+  };
+
+  const handleSaveEditModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingLog || !isAdmin) return;
+    setSavingEdit(true);
+    setEditError(null);
+    const { error } = await updateAttendanceLog(editingLog.id, editStatus, editNotes);
+    setSavingEdit(false);
+
+    if (error) {
+      setEditError(error);
+      return;
+    }
+
+    const stu = students.find((s) => s.id === editingLog.student_id);
+    setEditingLog(null);
+    setToast(
+      `Updated attendance for ${stu?.full_name ?? 'student'} on ${formatDate(editingLog.session_date)}.`,
+    );
+    setTimeout(() => setToast(null), 4000);
+  };
+
+  const jumpToDateOnSheet = (date: string) => {
+    if (!isAdmin && date < todayStr) return;
+    setSessionDate(date);
+    setActiveTab('sheet');
+  };
+
+  const isPastDate = sessionDate < todayStr;
 
   const visibleLogs = useMemo(() => {
     const base = isAdmin
@@ -179,6 +282,13 @@ export function AttendancePage() {
     });
   }, [coaches, attendance, payrollMonth, isAdmin, coachId]);
 
+  // Modal balance delta preview
+  const editStudent = editingLog ? students.find((s) => s.id === editingLog.student_id) : null;
+  const editOldDed = editingLog?.classes_deducted ?? 0;
+  const editNewDed = editStatus === 'present' ? 1 : 0;
+  const editBalanceDelta = editOldDed - editNewDed; // positive means class restored, negative means deducted
+  const editProjectedBalance = editStudent ? editStudent.balance_classes + editBalanceDelta : 0;
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -189,7 +299,9 @@ export function AttendancePage() {
           <p className="text-sm text-slate-500">
             {isStudent
               ? 'View every session attended and classes deducted from your plan.'
-              : 'Marking Present automatically deducts 1 class (allows negative balance for renewal alerts).'}
+              : isAdmin
+                ? 'Master Admins can mark or update attendance for any past date with automatic balance recalculation.'
+                : 'Marking Present deducts 1 class. Past attendance can only be updated by Master Admin.'}
           </p>
         </div>
 
@@ -236,22 +348,34 @@ export function AttendancePage() {
         </div>
       )}
 
+      {errorToast && (
+        <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-800">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
+          {errorToast}
+        </div>
+      )}
+
       {/* TAB 1: QUICK DAILY ATTENDANCE SHEET */}
       {canLog && activeTab === 'sheet' && (
         <div className="space-y-4">
-          <div className="card p-4">
+          <div className="card p-4 space-y-3">
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div className="grid flex-1 gap-3 sm:grid-cols-3">
                 <div>
-                  <label className="label-text">Session Date</label>
+                  <label className="label-text flex items-center gap-1.5">
+                    Session Date
+                    {!isAdmin && <Lock className="h-3 w-3 text-slate-400" />}
+                  </label>
                   <input
                     type="date"
                     value={sessionDate}
+                    min={isAdmin ? undefined : todayStr}
+                    max={isAdmin ? undefined : todayStr}
+                    disabled={!isAdmin}
                     onChange={(e) => {
-                      setSessionDate(e.target.value);
-                      setMarks({});
+                      if (isAdmin) setSessionDate(e.target.value);
                     }}
-                    className="input-field"
+                    className="input-field disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed"
                   />
                 </div>
                 <div>
@@ -309,15 +433,34 @@ export function AttendancePage() {
                 </button>
                 <button
                   type="button"
-                  disabled={pendingEntriesCount === 0}
-                  onClick={handleSaveSheet}
+                  disabled={changedEntries.length === 0 || savingSheet}
+                  onClick={() => void handleSaveSheet()}
                   className="btn-gold py-2"
                 >
                   <Save className="h-4 w-4" />
-                  Save Sheet ({pendingEntriesCount})
+                  {savingSheet ? 'Saving…' : `Save Changes (${changedEntries.length})`}
                 </button>
               </div>
             </div>
+
+            {!isAdmin && (
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1 text-[11px] font-medium text-slate-600">
+                <Lock className="h-3 w-3 text-slate-500" />
+                Past attendance can only be updated by Master Admin
+              </div>
+            )}
+
+            {isAdmin && isPastDate && (
+              <div className="flex items-center gap-2 rounded-lg border border-gold-200 bg-gold-50 px-3 py-2 text-xs text-gold-900">
+                <Pencil className="h-3.5 w-3.5 shrink-0 text-gold-700" />
+                <span>
+                  Editing past date <strong>{formatDate(sessionDate)}</strong> (
+                  {existingForDate.size} existing record{existingForDate.size === 1 ? '' : 's'}{' '}
+                  loaded). Updating a status adjusts balances strictly by the difference — no
+                  double-deduction.
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="card overflow-hidden">
@@ -336,9 +479,15 @@ export function AttendancePage() {
                   {sheetStudents.slice(0, 60).map((stu) => {
                     const selected = marks[stu.id];
                     const existing = existingForDate.get(stu.id);
-                    const prevDeducted = existing?.deducted ?? 0;
+                    const prevDeducted = existing?.classes_deducted ?? 0;
                     const newDeducted = selected ? (selected === 'present' ? 1 : 0) : prevDeducted;
-                    const projectedBalance = stu.balance_classes - (newDeducted - prevDeducted);
+                    const delta = newDeducted - prevDeducted;
+                    const projectedBalance = stu.balance_classes - delta;
+                    const isModified =
+                      Boolean(selected) &&
+                      (!existing ||
+                        normalizeSheetStatus(existing.status) !== selected ||
+                        (existing.notes?.trim() || '') !== (notesMap[stu.id]?.trim() || ''));
                     const willBeUrgent = projectedBalance <= 0;
                     const willBeLow = projectedBalance > 0 && projectedBalance <= 2;
 
@@ -346,11 +495,13 @@ export function AttendancePage() {
                       <tr
                         key={stu.id}
                         className={
-                          selected === 'present'
-                            ? 'bg-emerald-50/30'
-                            : stu.balance_classes <= 0
-                              ? 'bg-rose-50/30'
-                              : ''
+                          isModified
+                            ? 'bg-gold-50/35'
+                            : selected === 'present'
+                              ? 'bg-emerald-50/20'
+                              : stu.balance_classes <= 0
+                                ? 'bg-rose-50/25'
+                                : ''
                         }
                       >
                         <td className="px-5 py-3">
@@ -359,7 +510,7 @@ export function AttendancePage() {
                             {stu.student_code}
                             {existing && (
                               <span className="ml-2 font-medium text-emerald-700">
-                                · Logged: {ATTENDANCE_STATUS_LABELS[existing.status]}
+                                · Saved: {ATTENDANCE_STATUS_LABELS[existing.status]}
                               </span>
                             )}
                           </div>
@@ -368,17 +519,20 @@ export function AttendancePage() {
                           {CLASS_TYPE_LABELS[stu.class_type]}
                         </td>
                         <td className="px-4 py-3 text-center whitespace-nowrap">
-                          {selected ? (
+                          {delta !== 0 ? (
                             <span
                               className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                                willBeUrgent
-                                  ? 'bg-rose-100 text-rose-800'
-                                  : willBeLow
-                                    ? 'bg-amber-100 text-amber-800'
-                                    : 'bg-emerald-100 text-emerald-800'
+                                delta < 0
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : willBeUrgent
+                                    ? 'bg-rose-100 text-rose-800'
+                                    : willBeLow
+                                      ? 'bg-amber-100 text-amber-800'
+                                      : 'bg-slate-100 text-slate-800'
                               }`}
                             >
-                              {stu.balance_classes} → {projectedBalance}
+                              {stu.balance_classes} → {projectedBalance}{' '}
+                              {delta < 0 ? '(+1)' : '(−1)'}
                             </span>
                           ) : (
                             <StatusBadge
@@ -437,12 +591,6 @@ export function AttendancePage() {
                 </tbody>
               </table>
             </div>
-            {sheetStudents.length > 60 && (
-              <div className="border-t border-slate-100 bg-slate-50 px-5 py-2.5 text-xs text-slate-500">
-                Showing first 60 active students for fast daily entry. Use the Batch or Coach filter
-                above to narrow down to a specific cohort.
-              </div>
-            )}
           </div>
         </div>
       )}
@@ -480,7 +628,8 @@ export function AttendancePage() {
                     <th className="px-4 py-3.5">Coach</th>
                     <th className="px-4 py-3.5">Status</th>
                     <th className="px-4 py-3.5 text-center">Deducted</th>
-                    <th className="px-5 py-3.5">Notes</th>
+                    <th className="px-4 py-3.5">Notes</th>
+                    {isAdmin && <th className="px-5 py-3.5 text-right">Actions</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -524,9 +673,30 @@ export function AttendancePage() {
                         <td className="px-4 py-3.5 text-center text-xs font-semibold text-navy-900">
                           {log.classes_deducted}
                         </td>
-                        <td className="px-5 py-3.5 text-xs text-slate-500 max-w-xs">
+                        <td className="px-4 py-3.5 text-xs text-slate-500 max-w-xs">
                           {log.notes ?? '—'}
                         </td>
+                        {isAdmin && (
+                          <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-2.5">
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(log)}
+                                className="inline-flex items-center gap-1 text-xs font-semibold text-gold-700 hover:underline"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => jumpToDateOnSheet(log.session_date)}
+                                className="text-[11px] font-medium text-slate-500 hover:text-navy-900 hover:underline"
+                              >
+                                Sheet
+                              </button>
+                            </div>
+                          </td>
+                        )}
                       </tr>
                     );
                   })}
@@ -607,6 +777,97 @@ export function AttendancePage() {
           </div>
         </div>
       )}
+
+      {/* Master Admin Edit Attendance Record Modal */}
+      <Modal
+        open={Boolean(editingLog)}
+        onClose={() => {
+          if (!savingEdit) {
+            setEditingLog(null);
+            setEditError(null);
+          }
+        }}
+        title="Edit Attendance Record"
+        subtitle={
+          editingLog
+            ? `${editStudent?.full_name ?? 'Student'} · ${formatDate(editingLog.session_date)}`
+            : ''
+        }
+      >
+        {editingLog && (
+          <form onSubmit={(e) => void handleSaveEditModal(e)} className="space-y-4">
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs flex items-center justify-between">
+              <span className="text-slate-600">Class Balance Impact</span>
+              <span
+                className={`font-bold ${
+                  editBalanceDelta > 0
+                    ? 'text-emerald-700'
+                    : editBalanceDelta < 0
+                      ? 'text-rose-700'
+                      : 'text-slate-700'
+                }`}
+              >
+                {editStudent ? `${editStudent.balance_classes} → ${editProjectedBalance}` : '—'}{' '}
+                {editBalanceDelta > 0
+                  ? '(+1 restored)'
+                  : editBalanceDelta < 0
+                    ? '(−1 deducted)'
+                    : '(unchanged)'}
+              </span>
+            </div>
+
+            <div>
+              <label className="label-text">Attendance Status</label>
+              <select
+                value={editStatus}
+                onChange={(e) => setEditStatus(e.target.value as AttendanceStatus)}
+                className="input-field"
+              >
+                {Object.entries(ATTENDANCE_STATUS_LABELS).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v} {k === 'present' ? '(−1 class)' : '(0 classes deducted)'}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="label-text">Notes</label>
+              <textarea
+                rows={3}
+                value={editNotes}
+                onChange={(e) => setEditNotes(e.target.value)}
+                placeholder="Reason for correction or session note…"
+                className="input-field"
+              />
+            </div>
+
+            {editError && (
+              <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
+                <span>{editError}</span>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2.5 border-t border-slate-100 pt-3">
+              <button
+                type="button"
+                disabled={savingEdit}
+                onClick={() => {
+                  setEditingLog(null);
+                  setEditError(null);
+                }}
+                className="btn-secondary"
+              >
+                Cancel
+              </button>
+              <button type="submit" disabled={savingEdit} className="btn-gold">
+                {savingEdit ? 'Saving…' : 'Update Record'}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
     </div>
   );
 }
