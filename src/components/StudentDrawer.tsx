@@ -8,6 +8,7 @@ import {
   Globe2,
   Mail,
   MessageCircle,
+  Pencil,
   Phone,
   Plus,
   Minus,
@@ -41,6 +42,7 @@ interface StudentDrawerProps {
   homework: HomeworkSubmission[];
   isAdmin: boolean;
   onClose: () => void;
+  onEditStudent?: (student: Student) => void;
   onStatusChange: (studentId: string, status: StudentStatus) => void;
   onAdjustBalance: (studentId: string, delta: number) => void;
 }
@@ -53,6 +55,7 @@ export function StudentDrawer({
   homework,
   isAdmin,
   onClose,
+  onEditStudent,
   onStatusChange,
   onAdjustBalance,
 }: StudentDrawerProps) {
@@ -120,14 +123,26 @@ export function StudentDrawer({
               {student.fide_or_lichess_rating ?? 'Unrated'}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
-            aria-label="Close student drawer"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {isAdmin && onEditStudent && (
+              <button
+                type="button"
+                onClick={() => onEditStudent(student)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-gold-500 px-3 py-1.5 text-xs font-semibold text-navy-950 transition-colors hover:bg-gold-400"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                Edit Student
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
+              aria-label="Close student drawer"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
         </div>
 
         {/* Body */}

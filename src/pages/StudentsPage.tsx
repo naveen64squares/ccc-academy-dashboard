@@ -2,10 +2,12 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Globe2,
   MessageCircle,
+  Pencil,
   Plus,
   Search,
   Users,
@@ -21,11 +23,63 @@ import {
   CLASS_TYPE_LABELS,
   CLASS_TYPE_PRICING,
   STUDENT_STATUS_LABELS,
+  SUPPORTED_CURRENCIES,
   TIMEZONE_OFFSETS,
 } from '../lib/format';
-import type { ClassType, CurrencyCode, StudentStatus } from '../types/database';
+import type { ClassType, CurrencyCode, Student, StudentStatus } from '../types/database';
 
 type BalanceFilter = 'all' | 'renewals' | 'warning' | 'urgent';
+type PlanOptionKey = 'offline_group' | 'online_group_8' | 'online_group_4' | 'one_on_one' | 'custom';
+
+const PROGRAM_OPTIONS: Array<{
+  key: PlanOptionKey;
+  label: string;
+  classType: ClassType;
+  defaultPlanName: string;
+  defaultClasses: number;
+  hint: string;
+}> = [
+  {
+    key: 'offline_group',
+    label: 'Offline Group',
+    classType: 'offline_group',
+    defaultPlanName: 'Offline Group (Mon–Sat)',
+    defaultClasses: 24,
+    hint: 'Mon–Sat, 5:30 PM – 7:00 PM IST · ₹1,600 / month',
+  },
+  {
+    key: 'online_group_8',
+    label: 'Online Group (8 students)',
+    classType: 'online_group_8',
+    defaultPlanName: 'Online Group of 8',
+    defaultClasses: 8,
+    hint: 'Online cohort · max 8 students · ₹1,500 / month',
+  },
+  {
+    key: 'online_group_4',
+    label: 'Online Group (4 students)',
+    classType: 'online_group_4',
+    defaultPlanName: 'Online Group of 4 (8 Classes)',
+    defaultClasses: 8,
+    hint: 'Small pod · max 4 students · ₹3,500 / 8 classes',
+  },
+  {
+    key: 'one_on_one',
+    label: 'Private 1-on-1',
+    classType: 'one_on_one',
+    defaultPlanName: 'Private 1-on-1 (8 Classes)',
+    defaultClasses: 8,
+    hint: 'Dedicated coach · ₹6,400 (or USD 75) / 8 classes',
+  },
+  {
+    key: 'custom',
+    label: 'Custom Plan',
+    classType: 'one_on_one',
+    defaultPlanName: 'Custom Plan',
+    defaultClasses: 8,
+    hint: 'Specify a custom fee plan name and currency below',
+  },
+];
 
 const PAGE_SIZE = 25;
 
@@ -40,6 +94,7 @@ export function StudentsPage() {
     attendance,
     homework,
     addStudent,
+    updateStudent,
     updateStudentStatus,
     adjustStudentBalance,
   } = useAcademyData();
@@ -56,7 +111,11 @@ export function StudentsPage() {
   });
   const [page, setPage] = useState(1);
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
-  const [showAddModal, setShowAddModal] = useState(false);
+  const [showModal, setShowModal] = useState(false);
+  const [editingStudent, setEditingStudent] = useState<Student | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
 
   const isAdmin = user?.role === 'master_admin';
   const coachId = user?.linked_coach_id ?? 'coach-1';
@@ -140,7 +199,7 @@ export function StudentsPage() {
     }
   };
 
-  const [form, setForm] = useState({
+  const makeEmptyForm = () => ({
     full_name: '',
     email: '',
     parent_name: '',
@@ -148,39 +207,128 @@ export function StudentsPage() {
     country: 'India',
     timezone: 'Asia/Kolkata',
     currency: 'INR' as CurrencyCode,
-    age: '10',
-    assigned_coach_id: coaches[0]?.id ?? '',
-    primary_batch_id: batches[0]?.id ?? '',
+    planKey: 'offline_group' as PlanOptionKey,
+    custom_plan_name: '',
     class_type: 'offline_group' as ClassType,
-    fee_plan_id: feePlans[0]?.id ?? '',
-    balance_classes: String(feePlans[0]?.classes_included ?? 24),
+    assigned_coach_id: coaches.find((c) => c.active)?.id ?? '',
+    balance_classes: '24',
     status: 'active' as StudentStatus,
   });
 
-  const handleCreate = (e: React.FormEvent) => {
+  const [form, setForm] = useState(makeEmptyForm);
+
+  const openCreateModal = () => {
+    setEditingStudent(null);
+    setModalError(null);
+    setForm(makeEmptyForm());
+    setShowModal(true);
+  };
+
+  const openEditModal = (student: Student) => {
+    setEditingStudent(student);
+    setModalError(null);
+
+    const standardKeys: PlanOptionKey[] = [
+      'offline_group',
+      'online_group_8',
+      'online_group_4',
+      'one_on_one',
+    ];
+    const isStandard =
+      standardKeys.includes(student.class_type as PlanOptionKey) &&
+      !student.fee_plan.toLowerCase().includes('custom');
+
+    setForm({
+      full_name: student.full_name,
+      email: student.email,
+      parent_name: student.parent_name ?? '',
+      parent_phone: student.parent_phone,
+      country: student.country,
+      timezone: student.timezone,
+      currency: student.currency,
+      planKey: isStandard ? (student.class_type as PlanOptionKey) : 'custom',
+      custom_plan_name: isStandard ? '' : student.fee_plan,
+      class_type: student.class_type,
+      assigned_coach_id: student.assigned_coach_id ?? '',
+      balance_classes: String(student.balance_classes),
+      status: student.status,
+    });
+    setSelectedStudentId(null);
+    setShowModal(true);
+  };
+
+  const handlePlanChange = (nextKey: PlanOptionKey) => {
+    const opt = PROGRAM_OPTIONS.find((o) => o.key === nextKey) ?? PROGRAM_OPTIONS[0];
+    setForm((prev) => ({
+      ...prev,
+      planKey: nextKey,
+      class_type: nextKey === 'custom' ? prev.class_type : opt.classType,
+      balance_classes: editingStudent ? prev.balance_classes : String(opt.defaultClasses),
+    }));
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const chosenPlan = feePlans.find((f) => f.id === form.fee_plan_id) ?? feePlans[0];
-    addStudent({
+    setModalError(null);
+    setSaving(true);
+
+    const opt = PROGRAM_OPTIONS.find((o) => o.key === form.planKey) ?? PROGRAM_OPTIONS[0];
+    const finalClassType: ClassType = form.planKey === 'custom' ? form.class_type : opt.classType;
+    const matchingDbPlan =
+      form.planKey === 'custom'
+        ? null
+        : feePlans.find((f) => f.class_type === finalClassType && f.currency === form.currency) ??
+          feePlans.find((f) => f.class_type === finalClassType) ??
+          null;
+    const finalFeePlanName =
+      form.planKey === 'custom'
+        ? form.custom_plan_name.trim() || 'Custom Plan'
+        : matchingDbPlan?.name ?? opt.defaultPlanName;
+
+    const payload = {
       full_name: form.full_name.trim(),
       email: form.email.trim(),
       phone: form.parent_phone.trim(),
       parent_name: form.parent_name.trim() || null,
       parent_phone: form.parent_phone.trim(),
-      country: form.country,
+      country: form.country.trim() || 'India',
       timezone: form.timezone,
       currency: form.currency,
-      age: Number(form.age) || null,
       assigned_coach_id: form.assigned_coach_id || null,
-      primary_batch_id: form.primary_batch_id || null,
-      class_type: form.class_type,
-      fee_plan_id: chosenPlan?.id ?? null,
-      fee_plan: chosenPlan?.name ?? 'Custom Plan',
+      class_type: finalClassType,
+      fee_plan_id: matchingDbPlan?.id ?? null,
+      fee_plan: finalFeePlanName,
       balance_classes: Number(form.balance_classes) || 0,
       status: form.status,
+    };
+
+    if (editingStudent) {
+      const { error } = await updateStudent(editingStudent.id, payload);
+      setSaving(false);
+      if (error) {
+        setModalError(`Failed to update student: ${error}`);
+        return;
+      }
+      setShowModal(false);
+      setEditingStudent(null);
+      setToast(`Updated ${payload.full_name} — ${CLASS_TYPE_LABELS[finalClassType]}.`);
+      setTimeout(() => setToast(null), 4000);
+      return;
+    }
+
+    const { error } = await addStudent({
+      ...payload,
       joined_at: new Date().toISOString().slice(0, 10),
     });
-    setShowAddModal(false);
-    setForm((prev) => ({ ...prev, full_name: '', email: '', parent_name: '', parent_phone: '' }));
+    setSaving(false);
+    if (error) {
+      setModalError(`Failed to enroll student: ${error}`);
+      return;
+    }
+    setShowModal(false);
+    setForm(makeEmptyForm());
+    setToast(`Enrolled ${payload.full_name} (${finalFeePlanName}).`);
+    setTimeout(() => setToast(null), 4000);
   };
 
   const clearAllFilters = () => {
@@ -191,6 +339,10 @@ export function StudentsPage() {
     setRegionFilter('all');
     setBalanceWithUrl('all');
   };
+
+  const selectedPlanHint =
+    PROGRAM_OPTIONS.find((o) => o.key === form.planKey)?.hint ??
+    CLASS_TYPE_PRICING[form.class_type].scheduleHint;
 
   return (
     <div className="space-y-5">
@@ -204,12 +356,19 @@ export function StudentsPage() {
           </p>
         </div>
         {isAdmin && (
-          <button type="button" onClick={() => setShowAddModal(true)} className="btn-gold">
+          <button type="button" onClick={openCreateModal} className="btn-gold">
             <Plus className="h-4 w-4" />
             Add Student
           </button>
         )}
       </div>
+
+      {toast && (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+          {toast}
+        </div>
+      )}
 
       {/* Quick Renewal Alert Pills */}
       <div className="flex flex-wrap items-center gap-2">
@@ -458,7 +617,7 @@ export function StudentsPage() {
                           />
                         </td>
                         <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-2">
+                          <div className="inline-flex items-center gap-2.5">
                             {(isUrgent || isWarning) && (
                               <a
                                 href={buildWhatsAppReminderUrl(
@@ -475,6 +634,17 @@ export function StudentsPage() {
                                 <MessageCircle className="h-3.5 w-3.5" />
                                 WA
                               </a>
+                            )}
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(s)}
+                                title={`Edit ${s.full_name}`}
+                                className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 transition-colors hover:text-navy-900"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                                Edit
+                              </button>
                             )}
                             <button
                               type="button"
@@ -534,21 +704,32 @@ export function StudentsPage() {
         homework={homework}
         isAdmin={isAdmin}
         onClose={() => setSelectedStudentId(null)}
+        onEditStudent={openEditModal}
         onStatusChange={updateStudentStatus}
         onAdjustBalance={adjustStudentBalance}
       />
 
-      {/* Add Student Modal */}
+      {/* Shared Enroll / Edit Student Modal */}
       <Modal
-        open={showAddModal}
-        onClose={() => setShowAddModal(false)}
-        title="Enroll New Student"
-        subtitle="Pre-configured with Coimbatore Chess Centre official class pricing."
+        open={showModal}
+        onClose={() => {
+          if (!saving) {
+            setShowModal(false);
+            setEditingStudent(null);
+            setModalError(null);
+          }
+        }}
+        title={editingStudent ? 'Edit Student' : 'Enroll New Student'}
+        subtitle={
+          editingStudent
+            ? `Updating ${editingStudent.full_name} (${editingStudent.student_code}) in the academy roster.`
+            : 'Pre-configured with Coimbatore Chess Centre official class pricing.'
+        }
         size="lg"
       >
-        <form onSubmit={handleCreate} className="grid gap-4 sm:grid-cols-2">
+        <form onSubmit={(e) => void handleSave(e)} className="grid gap-4 sm:grid-cols-2">
           <div>
-            <label className="label-text">Student Full Name</label>
+            <label className="label-text">Student Full Name *</label>
             <input
               required
               value={form.full_name}
@@ -558,7 +739,7 @@ export function StudentsPage() {
             />
           </div>
           <div>
-            <label className="label-text">Student Email</label>
+            <label className="label-text">Student Email *</label>
             <input
               required
               type="email"
@@ -578,7 +759,7 @@ export function StudentsPage() {
             />
           </div>
           <div>
-            <label className="label-text">Parent Phone / WhatsApp</label>
+            <label className="label-text">Parent Phone / WhatsApp *</label>
             <input
               required
               value={form.parent_phone}
@@ -588,31 +769,19 @@ export function StudentsPage() {
             />
           </div>
           <div>
-            <label className="label-text">Fee Plan (Official Pricing)</label>
+            <label className="label-text">Fee Plan / Class Type *</label>
             <select
-              value={form.fee_plan_id}
-              onChange={(e) => {
-                const plan = feePlans.find((f) => f.id === e.target.value);
-                setForm({
-                  ...form,
-                  fee_plan_id: e.target.value,
-                  currency: plan?.currency ?? form.currency,
-                  class_type: plan?.class_type ?? form.class_type,
-                  balance_classes: String(plan?.classes_included ?? 8),
-                });
-              }}
+              value={form.planKey}
+              onChange={(e) => handlePlanChange(e.target.value as PlanOptionKey)}
               className="input-field"
             >
-              {feePlans.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} — {p.currency === 'USD' ? `$${p.amount}` : `₹${p.amount}`}
+              {PROGRAM_OPTIONS.map((opt) => (
+                <option key={opt.key} value={opt.key}>
+                  {opt.label}
                 </option>
               ))}
             </select>
-            <p className="mt-1 text-[11px] text-slate-500">
-              {CLASS_TYPE_PRICING[form.class_type].scheduleHint} ·{' '}
-              {CLASS_TYPE_PRICING[form.class_type].defaultFeeLabel}
-            </p>
+            <p className="mt-1 text-[11px] text-slate-500">{selectedPlanHint}</p>
           </div>
           <div>
             <label className="label-text">Assigned Coach</label>
@@ -621,8 +790,9 @@ export function StudentsPage() {
               onChange={(e) => setForm({ ...form, assigned_coach_id: e.target.value })}
               className="input-field"
             >
+              <option value="">Unassigned</option>
               {coaches
-                .filter((c) => c.active)
+                .filter((c) => c.active || c.id === form.assigned_coach_id)
                 .map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.title ? `${c.title} ` : ''}
@@ -631,6 +801,35 @@ export function StudentsPage() {
                 ))}
             </select>
           </div>
+
+          {form.planKey === 'custom' && (
+            <>
+              <div>
+                <label className="label-text">Custom Plan Name</label>
+                <input
+                  value={form.custom_plan_name}
+                  onChange={(e) => setForm({ ...form, custom_plan_name: e.target.value })}
+                  className="input-field"
+                  placeholder="e.g. Weekend Camp Special"
+                />
+              </div>
+              <div>
+                <label className="label-text">Currency</label>
+                <select
+                  value={form.currency}
+                  onChange={(e) => setForm({ ...form, currency: e.target.value as CurrencyCode })}
+                  className="input-field"
+                >
+                  {SUPPORTED_CURRENCIES.map((cur) => (
+                    <option key={cur} value={cur}>
+                      {cur}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </>
+          )}
+
           <div>
             <label className="label-text">Country</label>
             <input
@@ -654,7 +853,9 @@ export function StudentsPage() {
             </select>
           </div>
           <div>
-            <label className="label-text">Opening Balance (Classes)</label>
+            <label className="label-text">
+              {editingStudent ? 'Balance (Classes)' : 'Opening Balance (Classes)'}
+            </label>
             <input
               type="number"
               value={form.balance_classes}
@@ -676,12 +877,29 @@ export function StudentsPage() {
               ))}
             </select>
           </div>
+
+          {modalError && (
+            <div className="sm:col-span-2 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs font-medium text-rose-800">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
+              <span>{modalError}</span>
+            </div>
+          )}
+
           <div className="sm:col-span-2 flex justify-end gap-2.5 pt-2 border-t border-slate-100">
-            <button type="button" onClick={() => setShowAddModal(false)} className="btn-secondary">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => {
+                setShowModal(false);
+                setEditingStudent(null);
+                setModalError(null);
+              }}
+              className="btn-secondary"
+            >
               Cancel
             </button>
-            <button type="submit" className="btn-gold">
-              Save Student
+            <button type="submit" disabled={saving} className="btn-gold">
+              {saving ? 'Saving…' : editingStudent ? 'Save Changes' : 'Save Student'}
             </button>
           </div>
         </form>

@@ -52,7 +52,12 @@ interface AcademyDataContextValue {
   loadingCoaches: boolean;
   coachesError: string | null;
   refreshCoaches: () => Promise<void>;
-  addStudent: (student: Omit<Student, 'id' | 'student_code'>) => void;
+  refreshStudents: () => Promise<void>;
+  addStudent: (student: Omit<Student, 'id' | 'student_code'>) => Promise<{ error: string | null }>;
+  updateStudent: (
+    id: string,
+    patch: Partial<Omit<Student, 'id' | 'student_code'>>,
+  ) => Promise<{ error: string | null }>;
   updateStudentStatus: (id: string, status: Student['status']) => void;
   adjustStudentBalance: (id: string, delta: number) => void;
   addCoach: (coach: Omit<Coach, 'id' | 'created_at'>) => Promise<{ error: string | null }>;
@@ -234,16 +239,113 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
     };
   }, [isLiveMode, user?.id]);
 
-  const addStudent = (student: Omit<Student, 'id' | 'student_code'>) => {
+  const refreshStudents = useCallback(async () => {
+    const client = supabase;
+    if (!isLiveMode || !client) {
+      setStudents(INITIAL_STUDENTS);
+      return;
+    }
+    const { data, error } = await client
+      .from('students')
+      .select('*')
+      .order('created_at', { ascending: false });
+    if (!error && data) {
+      setStudents(data as Student[]);
+    }
+  }, [isLiveMode]);
+
+  const addStudent = async (
+    student: Omit<Student, 'id' | 'student_code'>,
+  ): Promise<{ error: string | null }> => {
     const code = `CCC-2026-${String(students.length + 1).padStart(3, '0')}`;
+    const client = supabase;
+    if (isLiveMode && client) {
+      const { error } = await client.from('students').insert([
+        {
+          student_code: code,
+          full_name: student.full_name,
+          email: student.email,
+          phone: student.phone ?? null,
+          parent_name: student.parent_name?.trim() || null,
+          parent_email: student.parent_email ?? null,
+          parent_phone: student.parent_phone,
+          country: student.country,
+          timezone: student.timezone,
+          currency: student.currency,
+          age: student.age ?? null,
+          fide_or_lichess_rating: student.fide_or_lichess_rating ?? null,
+          assigned_coach_id: student.assigned_coach_id || null,
+          primary_batch_id: student.primary_batch_id || null,
+          class_type: student.class_type,
+          fee_plan_id: student.fee_plan_id || null,
+          fee_plan: student.fee_plan,
+          balance_classes: student.balance_classes,
+          status: student.status,
+          joined_at: student.joined_at,
+          notes: student.notes ?? null,
+        },
+      ]);
+      if (error) {
+        return { error: error.message };
+      }
+      await refreshStudents();
+      return { error: null };
+    }
+
     setStudents((prev) => [{ ...student, id: uid('stu'), student_code: code }, ...prev]);
+    return { error: null };
+  };
+
+  const updateStudent = async (
+    id: string,
+    patch: Partial<Omit<Student, 'id' | 'student_code'>>,
+  ): Promise<{ error: string | null }> => {
+    const client = supabase;
+    if (isLiveMode && client) {
+      const payload: Record<string, unknown> = { ...patch };
+      if ('parent_name' in payload) {
+        payload.parent_name =
+          typeof payload.parent_name === 'string' && payload.parent_name.trim()
+            ? payload.parent_name.trim()
+            : null;
+      }
+      if ('assigned_coach_id' in payload) {
+        payload.assigned_coach_id = payload.assigned_coach_id || null;
+      }
+      if ('primary_batch_id' in payload) {
+        payload.primary_batch_id = payload.primary_batch_id || null;
+      }
+      if ('fee_plan_id' in payload) {
+        payload.fee_plan_id = payload.fee_plan_id || null;
+      }
+
+      const { error } = await client.from('students').update(payload).eq('id', id);
+      if (error) {
+        return { error: error.message };
+      }
+      await refreshStudents();
+      return { error: null };
+    }
+
+    setStudents((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+    return { error: null };
   };
 
   const updateStudentStatus = (id: string, status: Student['status']) => {
+    if (isLiveMode && supabase) {
+      void supabase.from('students').update({ status }).eq('id', id);
+    }
     setStudents((prev) => prev.map((s) => (s.id === id ? { ...s, status } : s)));
   };
 
   const adjustStudentBalance = (id: string, delta: number) => {
+    const target = students.find((s) => s.id === id);
+    if (isLiveMode && supabase && target) {
+      void supabase
+        .from('students')
+        .update({ balance_classes: target.balance_classes + delta })
+        .eq('id', id);
+    }
     setStudents((prev) =>
       prev.map((s) => (s.id === id ? { ...s, balance_classes: s.balance_classes + delta } : s)),
     );
@@ -643,7 +745,9 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         loadingCoaches,
         coachesError,
         refreshCoaches,
+        refreshStudents,
         addStudent,
+        updateStudent,
         updateStudentStatus,
         adjustStudentBalance,
         addCoach,
