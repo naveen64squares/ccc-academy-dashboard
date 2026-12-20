@@ -1,4 +1,4 @@
-import type { AttendanceLog, Student } from '../types/database';
+import type { AttendanceLog, CurrencyCode, Student } from '../types/database';
 
 export type DateOrderMode = 'MDY' | 'DMY';
 
@@ -87,12 +87,51 @@ export function cleanStudentDisplayName(raw: string): string {
     .trim();
 }
 
-function normalizeForMatch(value: string): string {
+export function normalizeNameKey(value: string): string {
   return value
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+export function inferStudentRegionFromRawName(raw: string): {
+  country: string;
+  timezone: string;
+  currency: CurrencyCode;
+} {
+  const tagMatches = Array.from(raw.matchAll(/\(([^)]+)\)/g)).map((m) =>
+    m[1].trim().toLowerCase(),
+  );
+  const combined = tagMatches.join(' ');
+
+  if (/\b(usa|u\.s\.a\.?|u\.s\.?|united states|america)\b/.test(combined)) {
+    return { country: 'USA', timezone: 'America/New_York', currency: 'USD' };
+  }
+  if (/\b(uk|u\.k\.?|united kingdom|england|london)\b/.test(combined)) {
+    return { country: 'UK', timezone: 'Europe/London', currency: 'GBP' };
+  }
+  if (/\b(singapore|sg)\b/.test(combined)) {
+    return { country: 'Singapore', timezone: 'Asia/Singapore', currency: 'SGD' };
+  }
+  if (/\b(uae|dubai|abu dhabi|sharjah)\b/.test(combined)) {
+    return { country: 'UAE', timezone: 'Asia/Dubai', currency: 'AED' };
+  }
+  if (/\b(canada|toronto|vancouver)\b/.test(combined)) {
+    return { country: 'Canada', timezone: 'America/Toronto', currency: 'USD' };
+  }
+  if (/\b(australia|sydney|melbourne)\b/.test(combined)) {
+    return { country: 'Australia', timezone: 'Australia/Sydney', currency: 'USD' };
+  }
+  if (/\b(germany|berlin|munich|europe|france|paris)\b/.test(combined)) {
+    return { country: 'Europe', timezone: 'Europe/Berlin', currency: 'EUR' };
+  }
+
+  return { country: 'India', timezone: 'Asia/Kolkata', currency: 'INR' };
+}
+
+function normalizeForMatch(value: string): string {
+  return normalizeNameKey(value);
 }
 
 export function matchStudentFuzzy(

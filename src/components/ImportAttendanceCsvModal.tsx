@@ -5,6 +5,7 @@ import {
   FileSpreadsheet,
   Loader2,
   Upload,
+  UserPlus,
 } from 'lucide-react';
 import { Modal } from './Modal';
 import { StatusBadge } from './StatusBadge';
@@ -12,6 +13,8 @@ import { useAcademyData } from '../context/AcademyDataContext';
 import {
   buildAttendanceDupKey,
   formatImportedNotes,
+  inferStudentRegionFromRawName,
+  normalizeNameKey,
   parseAttendanceCsv,
   parseClassDate,
   type DateOrderMode,
@@ -31,10 +34,12 @@ export function ImportAttendanceCsvModal({
   onClose,
   onImported,
 }: ImportAttendanceCsvModalProps) {
-  const { students, coaches, attendance, importAttendanceLogs } = useAcademyData();
+  const { students, coaches, attendance, importAttendanceLogs, bulkCreateStudentsForImport } =
+    useAcademyData();
 
   const [selectedCoachId, setSelectedCoachId] = useState('');
   const [deductBalance, setDeductBalance] = useState(false);
+  const [autoCreateStudents, setAutoCreateStudents] = useState(false);
   const [dateOrder, setDateOrder] = useState<DateOrderMode>('MDY');
   const [fileName, setFileName] = useState('');
   const [rawCsv, setRawCsv] = useState('');
@@ -56,6 +61,7 @@ export function ImportAttendanceCsvModal({
     if (!open) return;
     setSelectedCoachId(coaches.find((c) => c.active)?.id ?? coaches[0]?.id ?? '');
     setDeductBalance(false);
+    setAutoCreateStudents(false);
     setDateOrder('MDY');
     setFileName('');
     setRawCsv('');
@@ -113,6 +119,41 @@ export function ImportAttendanceCsvModal({
     );
   };
 
+  // Deduplicated map of new students to create when autoCreateStudents is ON
+  const pendingNewStudents = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        full_name: string;
+        country: string;
+        timezone: string;
+        currency: (typeof students)[number]['currency'];
+        class_type: (typeof students)[number]['class_type'];
+      }
+    >();
+    if (!autoCreateStudents) return map;
+
+    const existingKeys = new Set(students.map((s) => normalizeNameKey(s.full_name)));
+
+    for (const row of rows) {
+      if (row.matchedStudentId) continue;
+      const cleanName = row.cleanedStudentName.trim();
+      const key = normalizeNameKey(cleanName);
+      if (!key || existingKeys.has(key) || map.has(key)) continue;
+
+      const region = inferStudentRegionFromRawName(row.rawStudentName);
+      const isGroup = /\bgroup\b/i.test(row.rawStudentName);
+      map.set(key, {
+        full_name: cleanName,
+        country: region.country,
+        timezone: region.timezone,
+        currency: region.currency,
+        class_type: isGroup ? 'online_group_8' : 'one_on_one',
+      });
+    }
+    return map;
+  }, [autoCreateStudents, rows, students]);
+
   // Precompute duplicate status both against existing DB logs AND within this CSV itself
   const rowStatuses = useMemo(() => {
     const existingKeys = new Set(
@@ -121,30 +162,46 @@ export function ImportAttendanceCsvModal({
     const seenInFile = new Set<string>();
 
     return rows.map((row) => {
-      if (!row.matchedStudentId) return 'unmatched' as const;
       if (!row.parsedDate) return 'bad_date' as const;
 
-      const key = buildAttendanceDupKey(row.matchedStudentId, row.parsedDate, row.parsedTime);
-      if (existingKeys.has(key) || seenInFile.has(key)) {
-        return 'duplicate' as const;
+      if (row.matchedStudentId) {
+        const key = buildAttendanceDupKey(row.matchedStudentId, row.parsedDate, row.parsedTime);
+        if (existingKeys.has(key) || seenInFile.has(key)) {
+          return 'duplicate' as const;
+        }
+        seenInFile.add(key);
+        return 'ready' as const;
       }
-      seenInFile.add(key);
-      return 'ready' as const;
+
+      if (autoCreateStudents && row.cleanedStudentName.trim()) {
+        const nameKey = normalizeNameKey(row.cleanedStudentName);
+        if (!nameKey) return 'unmatched' as const;
+        const virtualKey = buildAttendanceDupKey(`new:${nameKey}`, row.parsedDate, row.parsedTime);
+        if (seenInFile.has(virtualKey)) {
+          return 'duplicate' as const;
+        }
+        seenInFile.add(virtualKey);
+        return 'ready_new' as const;
+      }
+
+      return 'unmatched' as const;
     });
-  }, [rows, attendance]);
+  }, [rows, attendance, autoCreateStudents]);
 
   const counts = useMemo(() => {
     let ready = 0;
+    let readyNew = 0;
     let duplicate = 0;
     let unmatched = 0;
     let badDate = 0;
     for (const st of rowStatuses) {
       if (st === 'ready') ready++;
+      else if (st === 'ready_new') readyNew++;
       else if (st === 'duplicate') duplicate++;
       else if (st === 'unmatched') unmatched++;
       else badDate++;
     }
-    return { ready, duplicate, unmatched, badDate };
+    return { ready, readyNew, totalReady: ready + readyNew, duplicate, unmatched, badDate };
   }, [rowStatuses]);
 
   const handleImport = async () => {
@@ -154,12 +211,55 @@ export function ImportAttendanceCsvModal({
       return;
     }
 
+    if (counts.totalReady === 0) {
+      setError('There are no ready (matched, non-duplicate) rows to import.');
+      return;
+    }
+
+    setImporting(true);
+
+    // 1. Auto-create unique missing students if enabled
+    let createdStudentsCount = 0;
+    let resolvedNewStudentIds = new Map<string, string>();
+    if (autoCreateStudents && pendingNewStudents.size > 0) {
+      const drafts = Array.from(pendingNewStudents.values()).map((d) => ({
+        ...d,
+        assigned_coach_id: selectedCoachId,
+      }));
+      const createRes = await bulkCreateStudentsForImport(drafts);
+      if (createRes.error) {
+        setImporting(false);
+        setError(`Failed to auto-create missing students: ${createRes.error}`);
+        return;
+      }
+      createdStudentsCount = createRes.createdCount;
+      resolvedNewStudentIds = createRes.idByNormalizedName;
+    }
+
+    // 2. Build deduplicated attendance entries referencing real student IDs
+    const existingKeys = new Set(
+      attendance.map((l) => buildAttendanceDupKey(l.student_id, l.session_date, l.session_time)),
+    );
+    const seenKeys = new Set<string>();
     const entries: Array<Omit<AttendanceLog, 'id' | 'created_at'>> = [];
+
     rows.forEach((row, idx) => {
-      if (rowStatuses[idx] !== 'ready' || !row.matchedStudentId || !row.parsedDate) return;
-      const stu = students.find((s) => s.id === row.matchedStudentId);
+      const st = rowStatuses[idx];
+      if ((st !== 'ready' && st !== 'ready_new') || !row.parsedDate) return;
+
+      const resolvedStudentId =
+        row.matchedStudentId ??
+        resolvedNewStudentIds.get(normalizeNameKey(row.cleanedStudentName)) ??
+        null;
+      if (!resolvedStudentId) return;
+
+      const dupKey = buildAttendanceDupKey(resolvedStudentId, row.parsedDate, row.parsedTime);
+      if (existingKeys.has(dupKey) || seenKeys.has(dupKey)) return;
+      seenKeys.add(dupKey);
+
+      const stu = students.find((s) => s.id === resolvedStudentId);
       entries.push({
-        student_id: row.matchedStudentId,
+        student_id: resolvedStudentId,
         coach_id: selectedCoachId,
         batch_id: stu?.primary_batch_id ?? null,
         session_date: row.parsedDate,
@@ -171,11 +271,11 @@ export function ImportAttendanceCsvModal({
     });
 
     if (entries.length === 0) {
-      setError('There are no ready (matched, non-duplicate) rows to import.');
+      setImporting(false);
+      setError('No new non-duplicate classes to import after matching students.');
       return;
     }
 
-    setImporting(true);
     const { error: importErr, insertedCount } = await importAttendanceLogs(entries);
     setImporting(false);
 
@@ -185,8 +285,12 @@ export function ImportAttendanceCsvModal({
     }
 
     const skippedCount = rows.length - insertedCount;
+    const createdPart =
+      createdStudentsCount > 0
+        ? `Created ${createdStudentsCount} new student${createdStudentsCount === 1 ? '' : 's'}, `
+        : '';
     onImported(
-      `Imported ${insertedCount} class${insertedCount === 1 ? '' : 'es'}, skipped ${skippedCount} duplicate${skippedCount === 1 ? '' : 's'}/unmatched.`,
+      `${createdPart}Imported ${insertedCount} class${insertedCount === 1 ? '' : 'es'}, skipped ${skippedCount} duplicate${skippedCount === 1 ? '' : 's'}/unmatched.`,
     );
     onClose();
   };
@@ -274,11 +378,42 @@ export function ImportAttendanceCsvModal({
           </div>
         )}
 
+        {/* Auto-create missing students toggle */}
+        {rows.length > 0 && (
+          <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50/70 px-4 py-2.5 text-xs text-sky-900">
+            <span className="flex items-center gap-2.5">
+              <input
+                type="checkbox"
+                checked={autoCreateStudents}
+                onChange={(e) => setAutoCreateStudents(e.target.checked)}
+                className="h-4 w-4 rounded border-sky-400 text-navy-900 focus:ring-gold-500"
+              />
+              <UserPlus className="h-4 w-4 shrink-0 text-sky-700" />
+              <span className="font-semibold">
+                Auto-create unmatched students and assign to selected Coach
+              </span>
+            </span>
+            {autoCreateStudents && pendingNewStudents.size > 0 && (
+              <span className="rounded-full bg-sky-600 px-2.5 py-0.5 text-[10px] font-bold text-white whitespace-nowrap">
+                +{pendingNewStudents.size} new unique student
+                {pendingNewStudents.size === 1 ? '' : 's'}
+              </span>
+            )}
+          </label>
+        )}
+
         {/* Summary Pills */}
         {rows.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
             <StatusBadge label={`${rows.length} Total Rows`} tone="slate" />
-            <StatusBadge label={`${counts.ready} Ready to Import`} tone="green" dot />
+            <StatusBadge label={`${counts.totalReady} Ready to Import`} tone="green" dot />
+            {counts.readyNew > 0 && (
+              <StatusBadge
+                label={`${pendingNewStudents.size} Will Create (${counts.readyNew} row${counts.readyNew === 1 ? '' : 's'})`}
+                tone="blue"
+                dot
+              />
+            )}
             {counts.duplicate > 0 && (
               <StatusBadge label={`${counts.duplicate} Duplicate (Skipped)`} tone="amber" dot />
             )}
@@ -318,15 +453,18 @@ export function ImportAttendanceCsvModal({
                 <tbody className="divide-y divide-slate-100">
                   {rows.map((row, idx) => {
                     const st = rowStatuses[idx];
+                    const region = inferStudentRegionFromRawName(row.rawStudentName);
                     return (
                       <tr
                         key={row.rowIndex}
                         className={
                           st === 'duplicate'
                             ? 'bg-amber-50/40'
-                            : st === 'unmatched' || st === 'bad_date'
-                              ? 'bg-rose-50/40'
-                              : 'hover:bg-slate-50/70'
+                            : st === 'ready_new'
+                              ? 'bg-sky-50/40'
+                              : st === 'unmatched' || st === 'bad_date'
+                                ? 'bg-rose-50/40'
+                                : 'hover:bg-slate-50/70'
                         }
                       >
                         <td className="px-3 py-2 whitespace-nowrap">
@@ -349,11 +487,19 @@ export function ImportAttendanceCsvModal({
                             value={row.matchedStudentId ?? ''}
                             onChange={(e) => handleStudentMatchChange(row.rowIndex, e.target.value)}
                             className={`input-field py-1 text-[11px] ${
-                              !row.matchedStudentId ? 'border-rose-300 bg-rose-50/40' : ''
+                              !row.matchedStudentId
+                                ? autoCreateStudents && row.cleanedStudentName
+                                  ? 'border-sky-300 bg-sky-50/60 text-sky-900 font-medium'
+                                  : 'border-rose-300 bg-rose-50/40'
+                                : ''
                             }`}
                             aria-label={`Match student for ${row.rawStudentName}`}
                           >
-                            <option value="">-- Unmatched (skip) --</option>
+                            <option value="">
+                              {autoCreateStudents && row.cleanedStudentName
+                                ? `Will create: ${row.cleanedStudentName}`
+                                : '-- Unmatched (skip) --'}
+                            </option>
                             {sortedStudents.map((s) => (
                               <option key={s.id} value={s.id}>
                                 {s.full_name}
@@ -365,6 +511,11 @@ export function ImportAttendanceCsvModal({
                             {row.matchConfidence === 'fuzzy' && (
                               <span className="ml-1 font-semibold text-amber-700">(fuzzy)</span>
                             )}
+                            {!row.matchedStudentId && autoCreateStudents && row.cleanedStudentName && (
+                              <span className="ml-1 font-semibold text-sky-700">
+                                ({region.country} · {region.timezone})
+                              </span>
+                            )}
                           </div>
                         </td>
                         <td className="px-3 py-2 whitespace-nowrap">
@@ -372,18 +523,22 @@ export function ImportAttendanceCsvModal({
                             label={
                               st === 'ready'
                                 ? 'Ready'
-                                : st === 'duplicate'
-                                  ? 'Duplicate'
-                                  : st === 'bad_date'
-                                    ? 'Bad Date'
-                                    : 'Unmatched'
+                                : st === 'ready_new'
+                                  ? 'Will Create'
+                                  : st === 'duplicate'
+                                    ? 'Duplicate'
+                                    : st === 'bad_date'
+                                      ? 'Bad Date'
+                                      : 'Unmatched'
                             }
                             tone={
                               st === 'ready'
                                 ? 'green'
-                                : st === 'duplicate'
-                                  ? 'amber'
-                                  : 'red'
+                                : st === 'ready_new'
+                                  ? 'blue'
+                                  : st === 'duplicate'
+                                    ? 'amber'
+                                    : 'red'
                             }
                           />
                         </td>
@@ -420,7 +575,7 @@ export function ImportAttendanceCsvModal({
             </button>
             <button
               type="button"
-              disabled={importing || counts.ready === 0}
+              disabled={importing || counts.totalReady === 0}
               onClick={() => void handleImport()}
               className="btn-gold"
             >
@@ -432,7 +587,10 @@ export function ImportAttendanceCsvModal({
               ) : (
                 <>
                   <CheckCircle2 className="h-4 w-4" />
-                  Import {counts.ready} Class{counts.ready === 1 ? '' : 'es'}
+                  Import {counts.totalReady} Class{counts.totalReady === 1 ? '' : 'es'}
+                  {autoCreateStudents && pendingNewStudents.size > 0
+                    ? ` (+${pendingNewStudents.size} new)`
+                    : ''}
                 </>
               )}
             </button>

@@ -88,6 +88,20 @@ interface AcademyDataContextValue {
   importAttendanceLogs: (
     entries: Array<Omit<AttendanceLog, 'id' | 'created_at'>>,
   ) => Promise<{ error: string | null; insertedCount: number }>;
+  bulkCreateStudentsForImport: (
+    drafts: Array<{
+      full_name: string;
+      assigned_coach_id: string | null;
+      country: string;
+      timezone: string;
+      currency: Student['currency'];
+      class_type: Student['class_type'];
+    }>,
+  ) => Promise<{
+    error: string | null;
+    idByNormalizedName: Map<string, string>;
+    createdCount: number;
+  }>;
   updateAttendanceLog: (
     id: string,
     patch: {
@@ -820,6 +834,146 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
     return { error: null, insertedCount: createdLogs.length };
   };
 
+  const bulkCreateStudentsForImport = async (
+    drafts: Array<{
+      full_name: string;
+      assigned_coach_id: string | null;
+      country: string;
+      timezone: string;
+      currency: Student['currency'];
+      class_type: Student['class_type'];
+    }>,
+  ): Promise<{
+    error: string | null;
+    idByNormalizedName: Map<string, string>;
+    createdCount: number;
+  }> => {
+    const normalizeKey = (v: string) =>
+      v
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const idByNormalizedName = new Map<string, string>();
+    const client = supabase;
+
+    // Seed lookup from current existing students (and refetch fresh list in live mode)
+    let existingList = students;
+    if (isLiveMode && client) {
+      const { data: existingData, error: fetchErr } = await client
+        .from('students')
+        .select('id, full_name, student_code');
+      if (fetchErr) {
+        return { error: fetchErr.message, idByNormalizedName, createdCount: 0 };
+      }
+      if (existingData) {
+        existingList = existingData as Student[];
+      }
+    }
+
+    let maxSeq = existingList.reduce((max, s) => {
+      const m = s.student_code?.match(/CCC-\d{4}-(\d+)/);
+      const n = m ? Number(m[1]) : 0;
+      return n > max ? n : max;
+    }, 0);
+
+    for (const s of existingList) {
+      const k = normalizeKey(s.full_name);
+      if (k) idByNormalizedName.set(k, s.id);
+    }
+
+    // Deduplicate drafts against both existing students and each other
+    const uniqueToCreate: typeof drafts = [];
+    const seenDraftKeys = new Set<string>();
+    for (const d of drafts) {
+      const cleanName = d.full_name.trim();
+      const k = normalizeKey(cleanName);
+      if (!k || idByNormalizedName.has(k) || seenDraftKeys.has(k)) continue;
+      seenDraftKeys.add(k);
+      uniqueToCreate.push({ ...d, full_name: cleanName });
+    }
+
+    if (uniqueToCreate.length === 0) {
+      return { error: null, idByNormalizedName, createdCount: 0 };
+    }
+
+    const year = new Date().getFullYear();
+    const todayIso = new Date().toISOString().slice(0, 10);
+
+    if (isLiveMode && client) {
+      const payload = uniqueToCreate.map((d) => {
+        maxSeq += 1;
+        return {
+          student_code: `CCC-${year}-${String(maxSeq).padStart(3, '0')}`,
+          full_name: d.full_name,
+          email: null,
+          phone: null,
+          parent_name: null,
+          parent_email: null,
+          parent_phone: null,
+          country: d.country || 'India',
+          timezone: d.timezone || 'Asia/Kolkata',
+          currency: d.currency || 'INR',
+          assigned_coach_id: d.assigned_coach_id || null,
+          class_type: d.class_type,
+          fee_plan: d.class_type === 'online_group_8' ? 'Online Group of 8' : 'Private 1-on-1 (8 Classes)',
+          package_size: 8,
+          balance_classes: 0,
+          status: 'active',
+          joined_at: todayIso,
+        };
+      });
+
+      const { data: inserted, error: insertErr } = await client
+        .from('students')
+        .insert(payload)
+        .select('*');
+
+      if (insertErr) {
+        console.error('[Supabase] Failed to auto-create students:', insertErr, payload);
+        return { error: insertErr.message, idByNormalizedName, createdCount: 0 };
+      }
+
+      const insertedStudents = (inserted as Student[]) ?? [];
+      for (const s of insertedStudents) {
+        const k = normalizeKey(s.full_name);
+        if (k) idByNormalizedName.set(k, s.id);
+      }
+      await refreshStudents();
+      return { error: null, idByNormalizedName, createdCount: insertedStudents.length };
+    }
+
+    // Demo mode fallback
+    const created: Student[] = uniqueToCreate.map((d) => {
+      maxSeq += 1;
+      const newStu: Student = {
+        id: uid('stu'),
+        student_code: `CCC-${year}-${String(maxSeq).padStart(3, '0')}`,
+        full_name: d.full_name,
+        email: null,
+        phone: null,
+        parent_name: null,
+        parent_phone: null,
+        country: d.country || 'India',
+        timezone: d.timezone || 'Asia/Kolkata',
+        currency: d.currency || 'INR',
+        assigned_coach_id: d.assigned_coach_id || null,
+        class_type: d.class_type,
+        fee_plan: d.class_type === 'online_group_8' ? 'Online Group of 8' : 'Private 1-on-1 (8 Classes)',
+        package_size: 8,
+        balance_classes: 0,
+        status: 'active',
+        joined_at: todayIso,
+      };
+      const k = normalizeKey(newStu.full_name);
+      if (k) idByNormalizedName.set(k, newStu.id);
+      return newStu;
+    });
+    setStudents((prev) => [...created, ...prev]);
+    return { error: null, idByNormalizedName, createdCount: created.length };
+  };
+
   const updateAttendanceLog = async (
     id: string,
     patch: {
@@ -1308,6 +1462,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         logAttendance,
         logBulkAttendance,
         importAttendanceLogs,
+        bulkCreateStudentsForImport,
         updateAttendanceLog,
         updateAttendanceCoachFee,
         deleteAttendanceLog,
