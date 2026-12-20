@@ -80,12 +80,14 @@ export function StudentDrawer({
   const isUrgent = student.balance_classes <= 0;
   const isLow = student.balance_classes > 0 && student.balance_classes <= 2;
 
-  const waUrl = buildWhatsAppReminderUrl(
-    student.parent_phone,
-    student.full_name,
-    student.balance_classes,
-    student.fee_plan,
-  );
+  const waUrl = student.parent_phone
+    ? buildWhatsAppReminderUrl(
+        student.parent_phone,
+        student.full_name,
+        student.balance_classes,
+        student.fee_plan,
+      )
+    : null;
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
@@ -119,7 +121,8 @@ export function StudentDrawer({
               />
             </div>
             <p className="mt-1 text-xs text-slate-300">
-              {student.student_code} · Joined {formatDate(student.joined_at)} · Rating{' '}
+              {student.student_code ? `${student.student_code} · ` : ''}Joined{' '}
+              {formatDate(student.joined_at)} · Rating{' '}
               {student.fide_or_lichess_rating ?? 'Unrated'}
             </p>
           </div>
@@ -189,15 +192,17 @@ export function StudentDrawer({
                 </div>
               </div>
 
-              <a
-                href={waUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-emerald-700"
-              >
-                <MessageCircle className="h-4 w-4" />
-                WhatsApp Reminder
-              </a>
+              {waUrl && (
+                <a
+                  href={waUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-emerald-700"
+                >
+                  <MessageCircle className="h-4 w-4" />
+                  WhatsApp Reminder
+                </a>
+              )}
             </div>
 
             {isAdmin && (
@@ -237,11 +242,11 @@ export function StudentDrawer({
               <p className="font-semibold text-navy-900">{student.parent_name || '—'}</p>
               <p className="flex items-center gap-1.5 text-slate-600">
                 <Phone className="h-3.5 w-3.5 text-slate-400" />
-                {student.parent_phone}
+                {student.parent_phone || '—'}
               </p>
               <p className="flex items-center gap-1.5 text-slate-600 truncate">
                 <Mail className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                {student.parent_email ?? student.email}
+                {student.parent_email || student.email || '—'}
               </p>
               <p className="flex items-center gap-1.5 text-slate-600">
                 <Globe2 className="h-3.5 w-3.5 text-slate-400" />

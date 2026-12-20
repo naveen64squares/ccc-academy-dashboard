@@ -185,20 +185,22 @@ export function DashboardPage() {
                           tone={isUrgent ? 'red' : 'amber'}
                           dot
                         />
-                        <a
-                          href={buildWhatsAppReminderUrl(
-                            s.parent_phone,
-                            s.full_name,
-                            s.balance_classes,
-                            s.fee_plan,
-                          )}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
-                        >
-                          <MessageCircle className="h-3 w-3" />
-                          WA
-                        </a>
+                        {s.parent_phone && (
+                          <a
+                            href={buildWhatsAppReminderUrl(
+                              s.parent_phone,
+                              s.full_name,
+                              s.balance_classes,
+                              s.fee_plan,
+                            )}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                          >
+                            <MessageCircle className="h-3 w-3" />
+                            WA
+                          </a>
+                        )}
                       </div>
                     </div>
                   );
@@ -660,21 +662,23 @@ export function DashboardPage() {
                         tone={isUrgent ? 'red' : 'amber'}
                         dot
                       />
-                      <a
-                        href={buildWhatsAppReminderUrl(
-                          s.parent_phone,
-                          s.full_name,
-                          s.balance_classes,
-                          s.fee_plan,
-                        )}
-                        target="_blank"
-                        rel="noreferrer"
-                        title={`Send WhatsApp reminder to ${s.parent_name || s.full_name}`}
-                        className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
-                      >
-                        <MessageCircle className="h-3 w-3" />
-                        WA
-                      </a>
+                      {s.parent_phone && (
+                        <a
+                          href={buildWhatsAppReminderUrl(
+                            s.parent_phone,
+                            s.full_name,
+                            s.balance_classes,
+                            s.fee_plan,
+                          )}
+                          target="_blank"
+                          rel="noreferrer"
+                          title={`Send WhatsApp reminder to ${s.parent_name || s.full_name}`}
+                          className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                        >
+                          <MessageCircle className="h-3 w-3" />
+                          WA
+                        </a>
+                      )}
                     </div>
                   </div>
                 );

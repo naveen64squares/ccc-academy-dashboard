@@ -314,11 +314,11 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
       const insertPayload = {
         student_code: code,
         full_name: student.full_name.trim(),
-        email: student.email.trim(),
+        email: student.email?.trim() || null,
         phone: student.phone?.trim() || null,
         parent_name: student.parent_name?.trim() || null,
         parent_email: student.parent_email?.trim() || null,
-        parent_phone: student.parent_phone.trim(),
+        parent_phone: student.parent_phone?.trim() || null,
         country: student.country.trim() || 'India',
         timezone: student.timezone || 'Asia/Kolkata',
         currency: student.currency || 'INR',
@@ -355,6 +355,24 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
     const client = supabase;
     if (isLiveMode && client) {
       const payload: Record<string, unknown> = { ...patch };
+      if ('email' in payload) {
+        payload.email =
+          typeof payload.email === 'string' && payload.email.trim()
+            ? payload.email.trim()
+            : null;
+      }
+      if ('phone' in payload) {
+        payload.phone =
+          typeof payload.phone === 'string' && payload.phone.trim()
+            ? payload.phone.trim()
+            : null;
+      }
+      if ('parent_phone' in payload) {
+        payload.parent_phone =
+          typeof payload.parent_phone === 'string' && payload.parent_phone.trim()
+            ? payload.parent_phone.trim()
+            : null;
+      }
       if ('parent_name' in payload) {
         payload.parent_name =
           typeof payload.parent_name === 'string' && payload.parent_name.trim()

@@ -162,9 +162,9 @@ export function StudentsPage() {
         !q ||
         s.full_name.toLowerCase().includes(q) ||
         (s.parent_name ?? '').toLowerCase().includes(q) ||
-        s.student_code.toLowerCase().includes(q) ||
-        s.email.toLowerCase().includes(q) ||
-        s.parent_phone.toLowerCase().includes(q) ||
+        (s.student_code ?? '').toLowerCase().includes(q) ||
+        (s.email ?? '').toLowerCase().includes(q) ||
+        (s.parent_phone ?? '').toLowerCase().includes(q) ||
         s.country.toLowerCase().includes(q);
       const matchesStatus = statusFilter === 'all' || s.status === statusFilter;
       const matchesCoach = coachFilter === 'all' || s.assigned_coach_id === coachFilter;
@@ -276,9 +276,9 @@ export function StudentsPage() {
 
     setForm({
       full_name: student.full_name,
-      email: student.email,
+      email: student.email ?? '',
       parent_name: student.parent_name ?? '',
-      parent_phone: student.parent_phone,
+      parent_phone: student.parent_phone ?? '',
       country: student.country,
       timezone: student.timezone,
       currency: student.currency,
@@ -323,10 +323,10 @@ export function StudentsPage() {
 
     const payload = {
       full_name: form.full_name.trim(),
-      email: form.email.trim(),
-      phone: form.parent_phone.trim(),
+      email: form.email.trim() || null,
+      phone: form.parent_phone.trim() || null,
       parent_name: form.parent_name.trim() || null,
-      parent_phone: form.parent_phone.trim(),
+      parent_phone: form.parent_phone.trim() || null,
       country: form.country.trim() || 'India',
       timezone: form.timezone,
       currency: form.currency,
@@ -689,7 +689,8 @@ export function StudentsPage() {
                               {s.full_name}
                             </div>
                             <div className="text-xs text-slate-500">
-                              {s.student_code} · Rating {s.fide_or_lichess_rating ?? '—'}
+                              {s.student_code ? `${s.student_code} · ` : ''}Rating{' '}
+                              {s.fide_or_lichess_rating ?? '—'}
                             </div>
                           </button>
                         </td>
@@ -738,7 +739,7 @@ export function StudentsPage() {
                         </td>
                         <td className="px-5 py-3.5 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-2.5">
-                            {(isUrgent || isWarning) && (
+                            {(isUrgent || isWarning) && s.parent_phone && (
                               <a
                                 href={buildWhatsAppReminderUrl(
                                   s.parent_phone,
@@ -842,7 +843,9 @@ export function StudentsPage() {
         title={editingStudent ? 'Edit Student' : 'Enroll New Student'}
         subtitle={
           editingStudent
-            ? `Updating ${editingStudent.full_name} (${editingStudent.student_code}) in the academy roster.`
+            ? editingStudent.student_code
+              ? `Updating ${editingStudent.full_name} (${editingStudent.student_code}) in the academy roster.`
+              : `Updating ${editingStudent.full_name} in the academy roster.`
             : 'Pre-configured with Coimbatore Chess Centre official class pricing.'
         }
         size="lg"
@@ -859,14 +862,13 @@ export function StudentsPage() {
             />
           </div>
           <div>
-            <label className="label-text">Student Email *</label>
+            <label className="label-text">Student Email (Optional)</label>
             <input
-              required
               type="email"
               value={form.email}
               onChange={(e) => setForm({ ...form, email: e.target.value })}
               className="input-field"
-              placeholder="student@example.com"
+              placeholder="Leave blank if not applicable"
             />
           </div>
           <div>
@@ -879,13 +881,12 @@ export function StudentsPage() {
             />
           </div>
           <div>
-            <label className="label-text">Parent Phone / WhatsApp *</label>
+            <label className="label-text">Parent Phone / WhatsApp (Optional)</label>
             <input
-              required
               value={form.parent_phone}
               onChange={(e) => setForm({ ...form, parent_phone: e.target.value })}
               className="input-field"
-              placeholder="+91 98422 XXXXX"
+              placeholder="Leave blank if not applicable"
             />
           </div>
           <div>

@@ -106,11 +106,11 @@ export interface Student {
   profile_id?: string | null;
   student_code: string;
   full_name: string;
-  email: string;
+  email?: string | null;
   phone?: string | null;
   parent_name?: string | null;
   parent_email?: string | null;
-  parent_phone: string;
+  parent_phone?: string | null;
   country: string;
   timezone: string;
   currency: CurrencyCode;
