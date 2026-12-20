@@ -8,6 +8,7 @@ export interface ChessRoomEvent {
   pgn: string;
   lastMoveSan?: string | null;
   orientation?: 'white' | 'black';
+  currentMoveIndex?: number;
   senderName: string;
   senderRole: UserRole;
   updatedAt: number;
@@ -79,7 +80,13 @@ export function useRealtimeChessRoom({
   }, [roomId]);
 
   const broadcastPosition = useCallback(
-    (payload: { fen: string; pgn: string; lastMoveSan?: string | null; orientation?: 'white' | 'black' }) => {
+    (payload: {
+      fen: string;
+      pgn: string;
+      lastMoveSan?: string | null;
+      orientation?: 'white' | 'black';
+      currentMoveIndex?: number;
+    }) => {
       if (!channelRef.current || status !== 'connected') return;
       const event: ChessRoomEvent = {
         ...payload,

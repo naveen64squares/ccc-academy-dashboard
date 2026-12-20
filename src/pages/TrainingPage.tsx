@@ -3,6 +3,10 @@ import { Chess, type Square } from 'chess.js';
 import { Chessboard } from 'react-chessboard';
 import {
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
   Copy,
   Download,
   FlipVertical2,
@@ -28,13 +32,45 @@ import {
 } from '../lib/chessParsers';
 import type { Puzzle } from '../types/database';
 
-function formatSanHistory(history: string[]): Array<{ num: number; white: string; black?: string }> {
-  const rows: Array<{ num: number; white: string; black?: string }> = [];
-  for (let i = 0; i < history.length; i += 2) {
+interface HistoryEntry {
+  fen: string;
+  san: string | null;
+  from?: Square;
+  to?: Square;
+}
+
+function buildHistoryFromGame(game: Chess, startFen?: string): HistoryEntry[] {
+  const verbose = game.history({ verbose: true });
+  const initialFen = startFen ?? (verbose[0]?.before || new Chess().fen());
+  const entries: HistoryEntry[] = [{ fen: initialFen, san: null }];
+  for (const m of verbose) {
+    entries.push({
+      fen: m.after,
+      san: m.san,
+      from: m.from,
+      to: m.to,
+    });
+  }
+  return entries;
+}
+
+function formatSanHistory(
+  entries: HistoryEntry[],
+): Array<{ num: number; white?: string; whiteIndex?: number; black?: string; blackIndex?: number }> {
+  const rows: Array<{
+    num: number;
+    white?: string;
+    whiteIndex?: number;
+    black?: string;
+    blackIndex?: number;
+  }> = [];
+  for (let i = 1; i < entries.length; i += 2) {
     rows.push({
-      num: Math.floor(i / 2) + 1,
-      white: history[i],
-      black: history[i + 1],
+      num: Math.floor((i - 1) / 2) + 1,
+      white: entries[i]?.san ?? undefined,
+      whiteIndex: i,
+      black: entries[i + 1]?.san ?? undefined,
+      blackIndex: entries[i + 1] ? i + 1 : undefined,
     });
   }
   return rows;
@@ -49,51 +85,77 @@ export function TrainingPage() {
 
   // --- TAB 1: SHARED VIRTUAL CHESSBOARD ---
   const gameRef = useRef(new Chess());
-  const [boardFen, setBoardFen] = useState<string>(gameRef.current.fen());
+  const [moveHistory, setMoveHistory] = useState<HistoryEntry[]>(() => [
+    { fen: new Chess().fen(), san: null },
+  ]);
+  const [currentMoveIndex, setCurrentMoveIndex] = useState<number>(0);
   const [orientation, setOrientation] = useState<'white' | 'black'>('white');
   const [roomId, setRoomId] = useState('ccc-elite-u16');
   const [fenInput, setFenInput] = useState('');
   const [pgnInput, setPgnInput] = useState('');
   const [boardNotice, setBoardNotice] = useState<string | null>(null);
-  const [lastMoveSquares, setLastMoveSquares] = useState<Record<string, React.CSSProperties>>({});
+
+  const activeEntry = moveHistory[currentMoveIndex] ?? moveHistory[0];
+  const boardFen = activeEntry?.fen ?? new Chess().fen();
+
+  const lastMoveSquares = useMemo<Record<string, React.CSSProperties>>(() => {
+    if (activeEntry?.from && activeEntry?.to) {
+      return {
+        [activeEntry.from]: { backgroundColor: 'rgba(231, 175, 48, 0.35)' },
+        [activeEntry.to]: { backgroundColor: 'rgba(231, 175, 48, 0.45)' },
+      };
+    }
+    return {};
+  }, [activeEntry]);
 
   const flashNotice = (msg: string) => {
     setBoardNotice(msg);
     setTimeout(() => setBoardNotice(null), 3000);
   };
 
-  const syncFromGame = useCallback(() => {
-    setBoardFen(gameRef.current.fen());
-    const hist = gameRef.current.history({ verbose: true });
-    const last = hist[hist.length - 1];
-    if (last) {
-      setLastMoveSquares({
-        [last.from]: { backgroundColor: 'rgba(231, 175, 48, 0.35)' },
-        [last.to]: { backgroundColor: 'rgba(231, 175, 48, 0.45)' },
-      });
-    } else {
-      setLastMoveSquares({});
-    }
-  }, []);
-
-  const handleRemoteUpdate = useCallback(
-    (evt: ChessRoomEvent) => {
-      try {
-        const next = new Chess();
-        if (evt.pgn && evt.pgn.trim()) {
-          next.loadPgn(evt.pgn);
-        } else {
-          next.load(evt.fen);
-        }
-        gameRef.current = next;
-        syncFromGame();
-        if (evt.orientation) setOrientation(evt.orientation);
-      } catch {
-        // Ignore malformed remote payload safely
+  const goToMoveIndex = useCallback(
+    (targetIndex: number, shouldBroadcast = true) => {
+      const clamped = Math.max(0, Math.min(targetIndex, moveHistory.length - 1));
+      setCurrentMoveIndex(clamped);
+      if (shouldBroadcast) {
+        const entry = moveHistory[clamped];
+        realtime.broadcastPosition({
+          fen: entry.fen,
+          pgn: gameRef.current.pgn(),
+          lastMoveSan: entry.san ?? 'Start',
+          orientation,
+          currentMoveIndex: clamped,
+        });
       }
     },
-    [syncFromGame],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [moveHistory, orientation],
   );
+
+  const handleRemoteUpdate = useCallback((evt: ChessRoomEvent) => {
+    try {
+      const next = new Chess();
+      if (evt.pgn && evt.pgn.trim()) {
+        next.loadPgn(evt.pgn);
+        const built = buildHistoryFromGame(next);
+        gameRef.current = next;
+        setMoveHistory(built);
+        const targetIdx =
+          typeof evt.currentMoveIndex === 'number'
+            ? Math.max(0, Math.min(evt.currentMoveIndex, built.length - 1))
+            : built.length - 1;
+        setCurrentMoveIndex(targetIdx);
+      } else {
+        next.load(evt.fen);
+        gameRef.current = next;
+        setMoveHistory([{ fen: next.fen(), san: null }]);
+        setCurrentMoveIndex(0);
+      }
+      if (evt.orientation) setOrientation(evt.orientation);
+    } catch {
+      // Ignore malformed remote payload safely
+    }
+  }, []);
 
   const realtime = useRealtimeChessRoom({
     roomId,
@@ -102,20 +164,74 @@ export function TrainingPage() {
     onRemoteUpdate: handleRemoteUpdate,
   });
 
+  // Keyboard arrow navigation (Left/Right/Home/End) when viewing classroom board
+  useEffect(() => {
+    if (activeTab !== 'board') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
+      ) {
+        return;
+      }
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        if (currentMoveIndex > 0) goToMoveIndex(currentMoveIndex - 1);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        if (currentMoveIndex < moveHistory.length - 1) goToMoveIndex(currentMoveIndex + 1);
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        if (currentMoveIndex > 0) goToMoveIndex(0);
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        if (currentMoveIndex < moveHistory.length - 1) goToMoveIndex(moveHistory.length - 1);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeTab, currentMoveIndex, moveHistory.length, goToMoveIndex]);
+
   const handleClassroomDrop = (sourceSquare: Square, targetSquare: Square): boolean => {
     try {
-      const move = gameRef.current.move({
+      // Rebuild from moveHistory[0..currentMoveIndex] so moving from an earlier position
+      // cleanly truncates future moves and preserves full PGN history
+      const baseGame = new Chess(moveHistory[0]?.fen);
+      for (let i = 1; i <= currentMoveIndex; i++) {
+        const san = moveHistory[i]?.san;
+        if (san) baseGame.move(san);
+      }
+
+      const move = baseGame.move({
         from: sourceSquare,
         to: targetSquare,
         promotion: 'q',
       });
       if (!move) return false;
-      syncFromGame();
+
+      const truncated = moveHistory.slice(0, currentMoveIndex + 1);
+      const nextHistory: HistoryEntry[] = [
+        ...truncated,
+        {
+          fen: baseGame.fen(),
+          san: move.san,
+          from: move.from,
+          to: move.to,
+        },
+      ];
+      const nextIndex = nextHistory.length - 1;
+
+      gameRef.current = baseGame;
+      setMoveHistory(nextHistory);
+      setCurrentMoveIndex(nextIndex);
+
       realtime.broadcastPosition({
-        fen: gameRef.current.fen(),
-        pgn: gameRef.current.pgn(),
+        fen: baseGame.fen(),
+        pgn: baseGame.pgn(),
         lastMoveSan: move.san,
         orientation,
+        currentMoveIndex: nextIndex,
       });
       return true;
     } catch {
@@ -124,38 +240,49 @@ export function TrainingPage() {
   };
 
   const handleUndo = () => {
+    if (moveHistory.length <= 1) return;
     const undone = gameRef.current.undo();
     if (!undone) return;
-    syncFromGame();
+    const nextHistory = moveHistory.slice(0, -1);
+    const nextIndex = nextHistory.length - 1;
+    setMoveHistory(nextHistory);
+    setCurrentMoveIndex(nextIndex);
     realtime.broadcastPosition({
       fen: gameRef.current.fen(),
       pgn: gameRef.current.pgn(),
       lastMoveSan: 'Undo',
       orientation,
+      currentMoveIndex: nextIndex,
     });
   };
 
   const handleResetBoard = () => {
-    gameRef.current.reset();
-    syncFromGame();
+    gameRef.current = new Chess();
+    const freshFen = gameRef.current.fen();
+    setMoveHistory([{ fen: freshFen, san: null }]);
+    setCurrentMoveIndex(0);
     realtime.broadcastPosition({
-      fen: gameRef.current.fen(),
+      fen: freshFen,
       pgn: '',
       lastMoveSan: 'Reset',
       orientation,
+      currentMoveIndex: 0,
     });
   };
 
   const handleLoadFen = (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      gameRef.current = new Chess(fenInput.trim());
-      syncFromGame();
+      const next = new Chess(fenInput.trim());
+      gameRef.current = next;
+      setMoveHistory([{ fen: next.fen(), san: null }]);
+      setCurrentMoveIndex(0);
       realtime.broadcastPosition({
-        fen: gameRef.current.fen(),
+        fen: next.fen(),
         pgn: '',
         lastMoveSan: 'FEN loaded',
         orientation,
+        currentMoveIndex: 0,
       });
       flashNotice('FEN position loaded onto classroom board.');
     } catch {
@@ -168,15 +295,19 @@ export function TrainingPage() {
     try {
       const next = new Chess();
       next.loadPgn(pgnInput.trim());
+      const built = buildHistoryFromGame(next);
+      const lastIdx = built.length - 1;
       gameRef.current = next;
-      syncFromGame();
+      setMoveHistory(built);
+      setCurrentMoveIndex(lastIdx);
       realtime.broadcastPosition({
-        fen: gameRef.current.fen(),
-        pgn: gameRef.current.pgn(),
+        fen: next.fen(),
+        pgn: next.pgn(),
         lastMoveSan: 'PGN loaded',
         orientation,
+        currentMoveIndex: lastIdx,
       });
-      flashNotice('PGN game loaded successfully.');
+      flashNotice(`PGN loaded (${built.length - 1} moves). Use navigation buttons to step through.`);
     } catch {
       flashNotice('Invalid PGN text. Check move notation and headers.');
     }
@@ -191,16 +322,22 @@ export function TrainingPage() {
     }
   };
 
-  const sanRows = formatSanHistory(gameRef.current.history());
+  const sanRows = useMemo(() => formatSanHistory(moveHistory), [moveHistory]);
   const gameStatus = useMemo(() => {
-    const g = gameRef.current;
-    if (g.isCheckmate()) return `Checkmate! ${g.turn() === 'w' ? 'Black' : 'White'} wins.`;
-    if (g.isStalemate()) return 'Draw by stalemate.';
-    if (g.isDraw()) return 'Draw.';
-    const side = g.turn() === 'w' ? 'White to move' : 'Black to move';
-    return g.inCheck() ? `${side} — Check!` : side;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    try {
+      const g = new Chess(boardFen);
+      if (g.isCheckmate()) return `Checkmate! ${g.turn() === 'w' ? 'Black' : 'White'} wins.`;
+      if (g.isStalemate()) return 'Draw by stalemate.';
+      if (g.isDraw()) return 'Draw.';
+      const side = g.turn() === 'w' ? 'White to move' : 'Black to move';
+      return g.inCheck() ? `${side} — Check!` : side;
+    } catch {
+      return '';
+    }
   }, [boardFen]);
+
+  const isAtStart = currentMoveIndex <= 0;
+  const isAtLatest = currentMoveIndex >= moveHistory.length - 1;
 
   // --- TAB 2: PUZZLE & ENDGAME TRAINER ---
   const [themeFilter, setThemeFilter] = useState('all');
@@ -483,35 +620,92 @@ export function TrainingPage() {
               />
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
-                  className="btn-secondary text-xs py-1.5 px-3"
-                >
-                  <FlipVertical2 className="h-3.5 w-3.5" />
-                  Flip Board
-                </button>
-                <button
-                  type="button"
-                  onClick={handleUndo}
-                  disabled={gameRef.current.history().length === 0}
-                  className="btn-secondary text-xs py-1.5 px-3"
-                >
-                  <Undo2 className="h-3.5 w-3.5" />
-                  Undo
-                </button>
-                <button
-                  type="button"
-                  onClick={handleResetBoard}
-                  className="btn-secondary text-xs py-1.5 px-3"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  Reset
-                </button>
+            <div className="space-y-3 pt-1">
+              {/* Move Navigation Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => goToMoveIndex(0)}
+                    disabled={isAtStart}
+                    title="First Move (Home)"
+                    aria-label="First move"
+                    className="btn-secondary text-xs py-1.5 px-2.5"
+                  >
+                    <ChevronsLeft className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => goToMoveIndex(currentMoveIndex - 1)}
+                    disabled={isAtStart}
+                    title="Back 1 Move (Left Arrow)"
+                    aria-label="Previous move"
+                    className="btn-secondary text-xs py-1.5 px-2.5"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+                  <span className="px-2.5 text-xs font-semibold text-navy-900 tabular-nums">
+                    Move {currentMoveIndex} / {moveHistory.length - 1}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => goToMoveIndex(currentMoveIndex + 1)}
+                    disabled={isAtLatest}
+                    title="Forward 1 Move (Right Arrow)"
+                    aria-label="Next move"
+                    className="btn-secondary text-xs py-1.5 px-2.5"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => goToMoveIndex(moveHistory.length - 1)}
+                    disabled={isAtLatest}
+                    title="Latest Move (End)"
+                    aria-label="Latest move"
+                    className="btn-secondary text-xs py-1.5 px-2.5"
+                  >
+                    <ChevronsRight className="h-4 w-4" />
+                  </button>
+                </div>
+                {!isAtLatest && (
+                  <span className="rounded-full bg-gold-100 px-2.5 py-0.5 text-[11px] font-semibold text-gold-900">
+                    Viewing earlier move
+                  </span>
+                )}
               </div>
-              <span className="text-[11px] text-slate-500">{realtime.lastSyncLabel}</span>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setOrientation((o) => (o === 'white' ? 'black' : 'white'))}
+                    className="btn-secondary text-xs py-1.5 px-3"
+                  >
+                    <FlipVertical2 className="h-3.5 w-3.5" />
+                    Flip Board
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleUndo}
+                    disabled={moveHistory.length <= 1}
+                    title="Remove the last played move permanently"
+                    className="btn-secondary text-xs py-1.5 px-3"
+                  >
+                    <Undo2 className="h-3.5 w-3.5" />
+                    Undo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleResetBoard}
+                    className="btn-secondary text-xs py-1.5 px-3"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Reset
+                  </button>
+                </div>
+                <span className="text-[11px] text-slate-500">{realtime.lastSyncLabel}</span>
+              </div>
             </div>
           </div>
 
@@ -540,12 +734,36 @@ export function TrainingPage() {
                     Drag pieces on the board to start the lesson.
                   </p>
                 ) : (
-                  <div className="grid grid-cols-[36px_1fr_1fr] gap-y-1">
+                  <div className="grid grid-cols-[36px_1fr_1fr] gap-y-1 gap-x-1">
                     {sanRows.map((row) => (
                       <div key={row.num} className="contents">
-                        <span className="text-slate-400">{row.num}.</span>
-                        <span className="font-semibold text-navy-900">{row.white}</span>
-                        <span className="text-slate-700">{row.black ?? ''}</span>
+                        <span className="text-slate-400 py-0.5">{row.num}.</span>
+                        <button
+                          type="button"
+                          onClick={() => row.whiteIndex !== undefined && goToMoveIndex(row.whiteIndex)}
+                          className={`rounded px-2 py-0.5 text-left transition-colors ${
+                            currentMoveIndex === row.whiteIndex
+                              ? 'bg-gold-500 font-bold text-navy-950'
+                              : 'font-semibold text-navy-900 hover:bg-slate-200/70'
+                          }`}
+                        >
+                          {row.white}
+                        </button>
+                        {row.black && row.blackIndex !== undefined ? (
+                          <button
+                            type="button"
+                            onClick={() => goToMoveIndex(row.blackIndex!)}
+                            className={`rounded px-2 py-0.5 text-left transition-colors ${
+                              currentMoveIndex === row.blackIndex
+                                ? 'bg-gold-500 font-bold text-navy-950'
+                                : 'text-slate-700 hover:bg-slate-200/70'
+                            }`}
+                          >
+                            {row.black}
+                          </button>
+                        ) : (
+                          <span />
+                        )}
                       </div>
                     ))}
                   </div>
