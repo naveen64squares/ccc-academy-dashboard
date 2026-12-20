@@ -9,9 +9,11 @@ import {
   Lock,
   Pencil,
   Save,
+  Search,
   Sun,
   Trash2,
   Wallet,
+  X,
 } from 'lucide-react';
 import { Modal } from '../components/Modal';
 import { StatusBadge } from '../components/StatusBadge';
@@ -96,6 +98,8 @@ export function AttendancePage() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [logsMonth, setLogsMonth] = useState(todayStr.slice(0, 7));
   const [logsCoachFilter, setLogsCoachFilter] = useState('all');
+  const [logsStudentFilter, setLogsStudentFilter] = useState('all');
+  const [logsStudentSearch, setLogsStudentSearch] = useState('');
   const [inlineFeeDrafts, setInlineFeeDrafts] = useState<Record<string, string>>({});
   const [savingFeeId, setSavingFeeId] = useState<string | null>(null);
   const [savedFeeId, setSavedFeeId] = useState<string | null>(null);
@@ -354,21 +358,59 @@ export function AttendancePage() {
     );
   }, [logsMonth]);
 
+  const uniqueLogStudents = useMemo(() => {
+    const ids = new Set(attendance.map((l) => l.student_id));
+    return Array.from(ids)
+      .map((id) => students.find((s) => s.id === id))
+      .filter((s): s is NonNullable<typeof s> => Boolean(s))
+      .sort((a, b) => a.full_name.localeCompare(b.full_name, undefined, { sensitivity: 'base' }));
+  }, [attendance, students]);
+
+  const filteredDropdownStudents = useMemo(() => {
+    const q = logsStudentSearch.trim().toLowerCase();
+    if (!q) return uniqueLogStudents;
+    return uniqueLogStudents.filter((s) => s.full_name.toLowerCase().includes(q));
+  }, [uniqueLogStudents, logsStudentSearch]);
+
   const visibleLogs = useMemo(() => {
     const base = isAdmin
       ? attendance
       : isCoach
         ? attendance.filter((a) => a.coach_id === coachId)
         : attendance.filter((a) => a.student_id === studentId);
+    const q = logsStudentSearch.trim().toLowerCase();
     return base
       .filter((l) => {
         const matchStatus = statusFilter === 'all' || l.status === statusFilter;
         const matchMonth = !isAdmin || !logsMonth || l.session_date.startsWith(logsMonth);
         const matchCoach = !isAdmin || logsCoachFilter === 'all' || l.coach_id === logsCoachFilter;
-        return matchStatus && matchMonth && matchCoach;
+        const matchStudentId =
+          isStudent || logsStudentFilter === 'all' || l.student_id === logsStudentFilter;
+        const matchStudentSearch =
+          isStudent ||
+          !q ||
+          (students
+            .find((s) => s.id === l.student_id)
+            ?.full_name.toLowerCase()
+            .includes(q) ??
+            false);
+        return matchStatus && matchMonth && matchCoach && matchStudentId && matchStudentSearch;
       })
       .sort((a, b) => b.session_date.localeCompare(a.session_date));
-  }, [attendance, isAdmin, isCoach, coachId, studentId, statusFilter, logsMonth, logsCoachFilter]);
+  }, [
+    attendance,
+    students,
+    isAdmin,
+    isCoach,
+    isStudent,
+    coachId,
+    studentId,
+    statusFilter,
+    logsMonth,
+    logsCoachFilter,
+    logsStudentFilter,
+    logsStudentSearch,
+  ]);
 
   const monthlyCoachFeeTotal = useMemo(
     () => visibleLogs.reduce((sum, l) => sum + (Number(l.coach_fee) || 0), 0),
@@ -772,7 +814,92 @@ export function AttendancePage() {
                     </option>
                   ))}
                 </select>
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+                  <input
+                    type="text"
+                    value={logsStudentSearch}
+                    onChange={(e) => {
+                      setLogsStudentSearch(e.target.value);
+                      if (logsStudentFilter !== 'all') setLogsStudentFilter('all');
+                    }}
+                    placeholder="Search student name…"
+                    className="input-field w-44 pl-8 py-1.5 text-xs"
+                    aria-label="Search student name"
+                  />
+                </div>
+                <select
+                  value={logsStudentFilter}
+                  onChange={(e) => setLogsStudentFilter(e.target.value)}
+                  className="input-field w-auto max-w-[200px] text-xs"
+                  aria-label="Filter logs by student"
+                >
+                  <option value="all">All Students</option>
+                  {filteredDropdownStudents.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.full_name}
+                    </option>
+                  ))}
+                </select>
+                {(logsStudentFilter !== 'all' || logsStudentSearch.trim() !== '') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLogsStudentFilter('all');
+                      setLogsStudentSearch('');
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-navy-900"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    Clear
+                  </button>
+                )}
               </div>
+            </div>
+          )}
+
+          {isCoach && (
+            <div className="card p-3 flex flex-wrap items-center gap-2.5">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+                <input
+                  type="text"
+                  value={logsStudentSearch}
+                  onChange={(e) => {
+                    setLogsStudentSearch(e.target.value);
+                    if (logsStudentFilter !== 'all') setLogsStudentFilter('all');
+                  }}
+                  placeholder="Search student name…"
+                  className="input-field w-44 pl-8 py-1.5 text-xs"
+                  aria-label="Search student name"
+                />
+              </div>
+              <select
+                value={logsStudentFilter}
+                onChange={(e) => setLogsStudentFilter(e.target.value)}
+                className="input-field w-auto max-w-[200px] text-xs"
+                aria-label="Filter logs by student"
+              >
+                <option value="all">All Students</option>
+                {filteredDropdownStudents.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.full_name}
+                  </option>
+                ))}
+              </select>
+              {(logsStudentFilter !== 'all' || logsStudentSearch.trim() !== '') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLogsStudentFilter('all');
+                    setLogsStudentSearch('');
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-navy-900"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Clear
+                </button>
+              )}
             </div>
           )}
 
