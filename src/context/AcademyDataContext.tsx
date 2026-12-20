@@ -74,6 +74,7 @@ interface AcademyDataContextValue {
     id: string,
     patch: {
       session_date: string;
+      session_time?: string | null;
       batch_id: string | null;
       coach_id: string | null;
       status: AttendanceLog['status'];
@@ -596,6 +597,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
             coach_id: e.coach_id || null,
             batch_id: e.batch_id || null,
             session_date: e.session_date,
+            session_time: e.session_time?.trim() || null,
             status: e.status,
             classes_deducted: e.classes_deducted,
             notes: e.notes ?? null,
@@ -613,6 +615,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         const { error: updErr } = await client
           .from('attendance_logs')
           .update({
+            session_time: u.entry.session_time?.trim() || null,
             status: u.entry.status,
             classes_deducted: u.entry.classes_deducted,
             notes: u.entry.notes ?? null,
@@ -647,6 +650,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         if (existingIdx >= 0) {
           next[existingIdx] = {
             ...next[existingIdx],
+            session_time: entry.session_time?.trim() || null,
             status: entry.status,
             classes_deducted: entry.classes_deducted,
             notes: entry.notes ?? null,
@@ -656,6 +660,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         } else {
           newLogs.push({
             ...entry,
+            session_time: entry.session_time?.trim() || null,
             id: uid('att'),
             recorded_by: actorId,
             updated_by: actorId,
@@ -684,6 +689,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
     id: string,
     patch: {
       session_date: string;
+      session_time?: string | null;
       batch_id: string | null;
       coach_id: string | null;
       status: AttendanceLog['status'];
@@ -695,6 +701,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
     if (!existing) return { error: 'Attendance record not found.' };
 
     const newDeducted = Number.isFinite(patch.classes_deducted) ? patch.classes_deducted : 0;
+    const cleanTime = patch.session_time?.trim() || null;
     const delta = newDeducted - existing.classes_deducted;
     const now = new Date().toISOString();
     const actorId = user?.id ?? null;
@@ -705,6 +712,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         .from('attendance_logs')
         .update({
           session_date: patch.session_date,
+          session_time: cleanTime,
           batch_id: patch.batch_id || null,
           coach_id: patch.coach_id || null,
           status: patch.status,
@@ -735,6 +743,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
           ? {
               ...l,
               session_date: patch.session_date,
+              session_time: cleanTime,
               batch_id: patch.batch_id || null,
               coach_id: patch.coach_id || null,
               status: patch.status,

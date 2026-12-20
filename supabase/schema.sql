@@ -196,6 +196,7 @@ create table if not exists public.attendance_logs (
   coach_id uuid references public.coaches (id) on delete set null,
   batch_id uuid references public.batches (id) on delete set null,
   session_date date not null default current_date,
+  session_time time,
   status public.attendance_status not null,
   classes_deducted numeric(4, 2) not null default 1 check (classes_deducted >= 0),
   notes text,

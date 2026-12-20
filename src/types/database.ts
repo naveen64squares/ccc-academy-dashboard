@@ -133,6 +133,7 @@ export interface AttendanceLog {
   coach_id: string | null;
   batch_id: string | null;
   session_date: string;
+  session_time?: string | null;
   status: AttendanceStatus;
   classes_deducted: number;
   notes?: string | null;

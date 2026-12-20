@@ -21,6 +21,7 @@ import {
   CLASS_TYPE_LABELS,
   formatCurrency,
   formatDate,
+  formatTime12Hour,
 } from '../lib/format';
 import type { AttendanceLog, AttendanceStatus } from '../types/database';
 
@@ -85,6 +86,7 @@ export function AttendancePage() {
 
   // Daily sheet state
   const [sessionDate, setSessionDate] = useState(todayStr);
+  const [sessionTime, setSessionTime] = useState('');
   const [selectedBatchId, setSelectedBatchId] = useState<string>('all');
   const [selectedCoachId, setSelectedCoachId] = useState<string>(isCoach ? coachId : 'all');
   const [marks, setMarks] = useState<Record<string, SheetStatus>>({});
@@ -98,6 +100,7 @@ export function AttendancePage() {
   // Admin Edit Class Log modal state
   const [editingLog, setEditingLog] = useState<AttendanceLog | null>(null);
   const [editDate, setEditDate] = useState('');
+  const [editTime, setEditTime] = useState('');
   const [editBatchId, setEditBatchId] = useState<string>('');
   const [editCoachId, setEditCoachId] = useState<string>('');
   const [editStatus, setEditStatus] = useState<AttendanceStatus>('present');
@@ -133,12 +136,15 @@ export function AttendancePage() {
   useEffect(() => {
     const loadedMarks: Record<string, SheetStatus> = {};
     const loadedNotes: Record<string, string> = {};
+    let firstTime = '';
     existingForDate.forEach((log, stuId) => {
       loadedMarks[stuId] = normalizeSheetStatus(log.status);
       if (log.notes) loadedNotes[stuId] = log.notes;
+      if (!firstTime && log.session_time) firstTime = log.session_time.slice(0, 5);
     });
     setMarks(loadedMarks);
     setNotesMap(loadedNotes);
+    setSessionTime(firstTime);
     // Only re-seed form state when date changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionDate]);
@@ -172,16 +178,19 @@ export function AttendancePage() {
 
   // Compute how many rows actually have new or modified entries
   const changedEntries = useMemo(() => {
+    const cleanTime = sessionTime.trim() || null;
     return Object.entries(marks)
       .map(([stuId, status]) => {
         const stu = students.find((s) => s.id === stuId);
         if (!stu) return null;
         const noteText = notesMap[stuId]?.trim() || null;
         const existing = existingForDate.get(stuId);
+        const existingTime = existing?.session_time ? existing.session_time.slice(0, 5) : null;
         if (
           existing &&
           normalizeSheetStatus(existing.status) === status &&
-          (existing.notes?.trim() || null) === noteText
+          (existing.notes?.trim() || null) === noteText &&
+          existingTime === cleanTime
         ) {
           return null;
         }
@@ -190,13 +199,14 @@ export function AttendancePage() {
           coach_id: isCoach ? coachId : stu.assigned_coach_id ?? coaches[0]?.id ?? null,
           batch_id: stu.primary_batch_id ?? null,
           session_date: sessionDate,
+          session_time: cleanTime,
           status,
           classes_deducted: status === 'present' ? 1 : 0,
           notes: noteText,
         };
       })
       .filter((x): x is NonNullable<typeof x> => Boolean(x));
-  }, [marks, notesMap, students, existingForDate, isCoach, coachId, coaches, sessionDate]);
+  }, [marks, notesMap, sessionTime, students, existingForDate, isCoach, coachId, coaches, sessionDate]);
 
   const handleSaveSheet = async () => {
     if (changedEntries.length === 0) return;
@@ -225,6 +235,7 @@ export function AttendancePage() {
     if (!isAdmin) return;
     setEditingLog(log);
     setEditDate(log.session_date);
+    setEditTime(log.session_time ? log.session_time.slice(0, 5) : '');
     setEditBatchId(log.batch_id ?? '');
     setEditCoachId(log.coach_id ?? '');
     setEditStatus(log.status);
@@ -241,6 +252,7 @@ export function AttendancePage() {
     const parsedDeducted = Math.max(0, Number(editDeducted) || 0);
     const { error } = await updateAttendanceLog(editingLog.id, {
       session_date: editDate,
+      session_time: editTime.trim() || null,
       batch_id: editBatchId || null,
       coach_id: editCoachId || null,
       status: editStatus,
@@ -401,7 +413,7 @@ export function AttendancePage() {
         <div className="space-y-4">
           <div className="card p-4 space-y-3">
             <div className="flex flex-wrap items-end justify-between gap-4">
-              <div className="grid flex-1 gap-3 sm:grid-cols-3">
+              <div className="grid flex-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <div>
                   <label className="label-text flex items-center gap-1.5">
                     Session Date
@@ -417,6 +429,16 @@ export function AttendancePage() {
                       if (isAdmin) setSessionDate(e.target.value);
                     }}
                     className="input-field disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed"
+                  />
+                </div>
+                <div>
+                  <label className="label-text">Session Time (Optional)</label>
+                  <input
+                    type="time"
+                    value={sessionTime}
+                    onChange={(e) => setSessionTime(e.target.value)}
+                    className="input-field"
+                    aria-label="Session time"
                   />
                 </div>
                 <div>
@@ -664,6 +686,7 @@ export function AttendancePage() {
                 <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                   <tr>
                     <th className="px-5 py-3.5">Date</th>
+                    <th className="px-4 py-3.5">Time</th>
                     {!isStudent && <th className="px-4 py-3.5">Student</th>}
                     <th className="px-4 py-3.5">Batch</th>
                     <th className="px-4 py-3.5">Coach</th>
@@ -682,6 +705,9 @@ export function AttendancePage() {
                       <tr key={log.id} className="hover:bg-slate-50/70">
                         <td className="px-5 py-3.5 font-medium text-navy-900 whitespace-nowrap">
                           {formatDate(log.session_date)}
+                        </td>
+                        <td className="px-4 py-3.5 text-xs font-medium text-slate-600 whitespace-nowrap">
+                          {formatTime12Hour(log.session_time)}
                         </td>
                         {!isStudent && (
                           <td className="px-4 py-3.5 font-semibold text-navy-900">
@@ -870,6 +896,15 @@ export function AttendancePage() {
                   type="date"
                   value={editDate}
                   onChange={(e) => setEditDate(e.target.value)}
+                  className="input-field"
+                />
+              </div>
+              <div>
+                <label className="label-text">Session Time</label>
+                <input
+                  type="time"
+                  value={editTime}
+                  onChange={(e) => setEditTime(e.target.value)}
                   className="input-field"
                 />
               </div>
