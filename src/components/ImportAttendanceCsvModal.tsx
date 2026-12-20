@@ -1,0 +1,444 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  FileSpreadsheet,
+  Loader2,
+  Upload,
+} from 'lucide-react';
+import { Modal } from './Modal';
+import { StatusBadge } from './StatusBadge';
+import { useAcademyData } from '../context/AcademyDataContext';
+import {
+  buildAttendanceDupKey,
+  formatImportedNotes,
+  parseAttendanceCsv,
+  parseClassDate,
+  type DateOrderMode,
+  type ParsedAttendanceCsvRow,
+} from '../lib/attendanceCsvParser';
+import { formatDate, formatTime12Hour } from '../lib/format';
+import type { AttendanceLog } from '../types/database';
+
+interface ImportAttendanceCsvModalProps {
+  open: boolean;
+  onClose: () => void;
+  onImported: (summary: string) => void;
+}
+
+export function ImportAttendanceCsvModal({
+  open,
+  onClose,
+  onImported,
+}: ImportAttendanceCsvModalProps) {
+  const { students, coaches, attendance, importAttendanceLogs } = useAcademyData();
+
+  const [selectedCoachId, setSelectedCoachId] = useState('');
+  const [deductBalance, setDeductBalance] = useState(false);
+  const [dateOrder, setDateOrder] = useState<DateOrderMode>('MDY');
+  const [fileName, setFileName] = useState('');
+  const [rawCsv, setRawCsv] = useState('');
+  const [rows, setRows] = useState<ParsedAttendanceCsvRow[]>([]);
+  const [missingColumns, setMissingColumns] = useState<string[]>([]);
+  const [importing, setImporting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const sortedStudents = useMemo(
+    () =>
+      [...students].sort((a, b) =>
+        a.full_name.localeCompare(b.full_name, undefined, { sensitivity: 'base' }),
+      ),
+    [students],
+  );
+
+  // Reset modal state on open
+  useEffect(() => {
+    if (!open) return;
+    setSelectedCoachId(coaches.find((c) => c.active)?.id ?? coaches[0]?.id ?? '');
+    setDeductBalance(false);
+    setDateOrder('MDY');
+    setFileName('');
+    setRawCsv('');
+    setRows([]);
+    setMissingColumns([]);
+    setError(null);
+    setImporting(false);
+  }, [open, coaches]);
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setError(null);
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setFileName(file.name);
+    const reader = new FileReader();
+    reader.onload = () => {
+      const content = String(reader.result ?? '');
+      setRawCsv(content);
+      const parsed = parseAttendanceCsv(content, sortedStudents);
+      setDateOrder(parsed.detectedDateOrder);
+      setRows(parsed.rows);
+      setMissingColumns(parsed.missingColumns);
+      if (parsed.rows.length === 0) {
+        setError('No data rows found in the selected CSV file.');
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const handleDateOrderChange = (nextOrder: DateOrderMode) => {
+    setDateOrder(nextOrder);
+    if (!rawCsv) return;
+    // Re-parse dates while preserving any manual student selections
+    setRows((prev) =>
+      prev.map((row) => ({
+        ...row,
+        parsedDate: parseClassDate(row.rawDate, nextOrder),
+      })),
+    );
+  };
+
+  const handleStudentMatchChange = (rowIndex: number, studentId: string) => {
+    setRows((prev) =>
+      prev.map((r) =>
+        r.rowIndex === rowIndex
+          ? {
+              ...r,
+              matchedStudentId: studentId || null,
+              matchConfidence: studentId ? 'exact' : 'none',
+            }
+          : r,
+      ),
+    );
+  };
+
+  // Precompute duplicate status both against existing DB logs AND within this CSV itself
+  const rowStatuses = useMemo(() => {
+    const existingKeys = new Set(
+      attendance.map((l) => buildAttendanceDupKey(l.student_id, l.session_date, l.session_time)),
+    );
+    const seenInFile = new Set<string>();
+
+    return rows.map((row) => {
+      if (!row.matchedStudentId) return 'unmatched' as const;
+      if (!row.parsedDate) return 'bad_date' as const;
+
+      const key = buildAttendanceDupKey(row.matchedStudentId, row.parsedDate, row.parsedTime);
+      if (existingKeys.has(key) || seenInFile.has(key)) {
+        return 'duplicate' as const;
+      }
+      seenInFile.add(key);
+      return 'ready' as const;
+    });
+  }, [rows, attendance]);
+
+  const counts = useMemo(() => {
+    let ready = 0;
+    let duplicate = 0;
+    let unmatched = 0;
+    let badDate = 0;
+    for (const st of rowStatuses) {
+      if (st === 'ready') ready++;
+      else if (st === 'duplicate') duplicate++;
+      else if (st === 'unmatched') unmatched++;
+      else badDate++;
+    }
+    return { ready, duplicate, unmatched, badDate };
+  }, [rowStatuses]);
+
+  const handleImport = async () => {
+    setError(null);
+    if (!selectedCoachId) {
+      setError('Please select a coach to assign to the imported classes.');
+      return;
+    }
+
+    const entries: Array<Omit<AttendanceLog, 'id' | 'created_at'>> = [];
+    rows.forEach((row, idx) => {
+      if (rowStatuses[idx] !== 'ready' || !row.matchedStudentId || !row.parsedDate) return;
+      const stu = students.find((s) => s.id === row.matchedStudentId);
+      entries.push({
+        student_id: row.matchedStudentId,
+        coach_id: selectedCoachId,
+        batch_id: stu?.primary_batch_id ?? null,
+        session_date: row.parsedDate,
+        session_time: row.parsedTime ?? null,
+        status: 'present',
+        classes_deducted: deductBalance ? 1 : 0,
+        notes: formatImportedNotes(row.durationMinutes, row.topic),
+      });
+    });
+
+    if (entries.length === 0) {
+      setError('There are no ready (matched, non-duplicate) rows to import.');
+      return;
+    }
+
+    setImporting(true);
+    const { error: importErr, insertedCount } = await importAttendanceLogs(entries);
+    setImporting(false);
+
+    if (importErr) {
+      setError(`Import failed: ${importErr}`);
+      return;
+    }
+
+    const skippedCount = rows.length - insertedCount;
+    onImported(
+      `Imported ${insertedCount} class${insertedCount === 1 ? '' : 'es'}, skipped ${skippedCount} duplicate${skippedCount === 1 ? '' : 's'}/unmatched.`,
+    );
+    onClose();
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={() => {
+        if (!importing) onClose();
+      }}
+      title="Bulk Import Attendance CSV"
+      subtitle="Upload a Google Form class tracker CSV (e.g., Coach Santhosh's sheet) to import past classes safely."
+      size="lg"
+    >
+      <div className="space-y-4 text-xs">
+        {/* Controls */}
+        <div className="grid gap-3 sm:grid-cols-2 rounded-xl border border-slate-200 bg-slate-50 p-4">
+          <div>
+            <label htmlFor="csv-coach-select" className="label-text">
+              Assign Coach *
+            </label>
+            <select
+              id="csv-coach-select"
+              value={selectedCoachId}
+              onChange={(e) => setSelectedCoachId(e.target.value)}
+              className="input-field py-1.5 text-xs"
+            >
+              <option value="">Select coach…</option>
+              {coaches.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.title ? `${c.title} ` : ''}
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="csv-date-order" className="label-text">
+              CSV Date Format
+            </label>
+            <select
+              id="csv-date-order"
+              value={dateOrder}
+              onChange={(e) => handleDateOrderChange(e.target.value as DateOrderMode)}
+              className="input-field py-1.5 text-xs"
+            >
+              <option value="MDY">MM-DD-YY (Google Forms / US default)</option>
+              <option value="DMY">DD-MM-YY (India / UK format)</option>
+            </select>
+          </div>
+
+          <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-3 pt-1">
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-semibold text-navy-900 shadow-sm hover:bg-slate-50">
+              <Upload className="h-4 w-4 text-gold-600" />
+              <span>{fileName ? `Change CSV (${fileName})` : 'Choose .csv File'}</span>
+              <input
+                type="file"
+                accept=".csv,text/csv"
+                onChange={handleFileChange}
+                className="hidden"
+              />
+            </label>
+
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-700">
+              <input
+                type="checkbox"
+                checked={deductBalance}
+                onChange={(e) => setDeductBalance(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-navy-900 focus:ring-gold-500"
+              />
+              <span>Deduct 1 class from student balance per imported class</span>
+            </label>
+          </div>
+        </div>
+
+        {missingColumns.length > 0 && (
+          <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+            <span>
+              Missing expected CSV column{missingColumns.length === 1 ? '' : 's'}:{' '}
+              <strong>{missingColumns.join(', ')}</strong>. Expected: Timestamp, Student Name, Date
+              of class, Time of class, Duration of class, Topic Covered.
+            </span>
+          </div>
+        )}
+
+        {/* Summary Pills */}
+        {rows.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusBadge label={`${rows.length} Total Rows`} tone="slate" />
+            <StatusBadge label={`${counts.ready} Ready to Import`} tone="green" dot />
+            {counts.duplicate > 0 && (
+              <StatusBadge label={`${counts.duplicate} Duplicate (Skipped)`} tone="amber" dot />
+            )}
+            {counts.unmatched > 0 && (
+              <StatusBadge label={`${counts.unmatched} Unmatched`} tone="red" dot />
+            )}
+            {counts.badDate > 0 && (
+              <StatusBadge label={`${counts.badDate} Invalid Date`} tone="red" dot />
+            )}
+          </div>
+        )}
+
+        {/* Preview Table */}
+        {rows.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-200 py-10 text-center text-slate-500">
+            <FileSpreadsheet className="mx-auto mb-2 h-8 w-8 text-slate-300" />
+            <p className="font-semibold text-navy-900">Select a CSV file to preview rows</p>
+            <p className="mt-1 text-[11px] text-slate-400">
+              Supports Timestamp, Student Name, Date of class, Time of class, Duration of class,
+              Topic Covered.
+            </p>
+          </div>
+        ) : (
+          <div className="rounded-xl border border-slate-200 overflow-hidden">
+            <div className="max-h-72 overflow-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th className="px-3 py-2.5">Parsed Date</th>
+                    <th className="px-3 py-2.5">Time</th>
+                    <th className="px-3 py-2.5">Duration</th>
+                    <th className="px-3 py-2.5">Topic</th>
+                    <th className="px-3 py-2.5 min-w-[200px]">Matched Student</th>
+                    <th className="px-3 py-2.5">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {rows.map((row, idx) => {
+                    const st = rowStatuses[idx];
+                    return (
+                      <tr
+                        key={row.rowIndex}
+                        className={
+                          st === 'duplicate'
+                            ? 'bg-amber-50/40'
+                            : st === 'unmatched' || st === 'bad_date'
+                              ? 'bg-rose-50/40'
+                              : 'hover:bg-slate-50/70'
+                        }
+                      >
+                        <td className="px-3 py-2 whitespace-nowrap">
+                          <div className="font-semibold text-navy-900">
+                            {row.parsedDate ? formatDate(row.parsedDate) : 'Invalid'}
+                          </div>
+                          <div className="text-[10px] text-slate-400">raw: {row.rawDate || '—'}</div>
+                        </td>
+                        <td className="px-3 py-2 whitespace-nowrap text-slate-600">
+                          {row.parsedTime ? formatTime12Hour(row.parsedTime) : row.rawTime || '—'}
+                        </td>
+                        <td className="px-3 py-2 whitespace-nowrap text-slate-600">
+                          {row.durationMinutes ? `${row.durationMinutes} min` : '—'}
+                        </td>
+                        <td className="px-3 py-2 max-w-[160px] truncate text-slate-700" title={row.topic}>
+                          {row.topic || '—'}
+                        </td>
+                        <td className="px-3 py-2">
+                          <select
+                            value={row.matchedStudentId ?? ''}
+                            onChange={(e) => handleStudentMatchChange(row.rowIndex, e.target.value)}
+                            className={`input-field py-1 text-[11px] ${
+                              !row.matchedStudentId ? 'border-rose-300 bg-rose-50/40' : ''
+                            }`}
+                            aria-label={`Match student for ${row.rawStudentName}`}
+                          >
+                            <option value="">-- Unmatched (skip) --</option>
+                            {sortedStudents.map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.full_name}
+                              </option>
+                            ))}
+                          </select>
+                          <div className="mt-0.5 truncate text-[10px] text-slate-400" title={row.rawStudentName}>
+                            CSV: {row.rawStudentName || '—'}
+                            {row.matchConfidence === 'fuzzy' && (
+                              <span className="ml-1 font-semibold text-amber-700">(fuzzy)</span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2 whitespace-nowrap">
+                          <StatusBadge
+                            label={
+                              st === 'ready'
+                                ? 'Ready'
+                                : st === 'duplicate'
+                                  ? 'Duplicate'
+                                  : st === 'bad_date'
+                                    ? 'Bad Date'
+                                    : 'Unmatched'
+                            }
+                            tone={
+                              st === 'ready'
+                                ? 'green'
+                                : st === 'duplicate'
+                                  ? 'amber'
+                                  : 'red'
+                            }
+                          />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {error && (
+          <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs font-medium text-rose-800">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+          <p className="text-[11px] text-slate-500">
+            {deductBalance
+              ? 'Warning: 1 class will be deducted from each imported student’s balance.'
+              : 'Historical mode: 0 classes will be deducted from student balances.'}
+          </p>
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              disabled={importing}
+              onClick={onClose}
+              className="btn-secondary"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={importing || counts.ready === 0}
+              onClick={() => void handleImport()}
+              className="btn-gold"
+            >
+              {importing ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Importing…
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="h-4 w-4" />
+                  Import {counts.ready} Class{counts.ready === 1 ? '' : 'es'}
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Modal>
+  );
+}

@@ -85,6 +85,9 @@ interface AcademyDataContextValue {
   logBulkAttendance: (
     entries: Array<Omit<AttendanceLog, 'id' | 'created_at'>>,
   ) => Promise<{ error: string | null }>;
+  importAttendanceLogs: (
+    entries: Array<Omit<AttendanceLog, 'id' | 'created_at'>>,
+  ) => Promise<{ error: string | null; insertedCount: number }>;
   updateAttendanceLog: (
     id: string,
     patch: {
@@ -750,6 +753,73 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
     return { error: null };
   };
 
+  const importAttendanceLogs = async (
+    entries: Array<Omit<AttendanceLog, 'id' | 'created_at'>>,
+  ): Promise<{ error: string | null; insertedCount: number }> => {
+    if (entries.length === 0) return { error: null, insertedCount: 0 };
+
+    const now = new Date().toISOString();
+    const actorId = user?.id ?? null;
+    const client = supabase;
+
+    if (isLiveMode && client) {
+      const payload = entries.map((e) => ({
+        student_id: e.student_id,
+        coach_id: e.coach_id || null,
+        batch_id: e.batch_id || null,
+        session_date: e.session_date,
+        session_time: e.session_time?.trim() || null,
+        status: e.status,
+        classes_deducted: e.classes_deducted,
+        notes: e.notes ?? null,
+        recorded_by: actorId,
+        updated_by: actorId,
+      }));
+
+      const { error: insertErr } = await client.from('attendance_logs').insert(payload);
+      if (insertErr) {
+        console.error('[Supabase] Failed to bulk import attendance:', insertErr);
+        return { error: insertErr.message, insertedCount: 0 };
+      }
+
+      const [attRes, stuRes] = await Promise.all([
+        client.from('attendance_logs').select('*').order('session_date', { ascending: false }),
+        client.from('students').select('*').order('created_at', { ascending: false }),
+      ]);
+      if (attRes.data) setAttendance(attRes.data as AttendanceLog[]);
+      if (stuRes.data) setStudents(stuRes.data as Student[]);
+      return { error: null, insertedCount: payload.length };
+    }
+
+    // Demo mode fallback
+    const createdLogs: AttendanceLog[] = entries.map((e) => ({
+      ...e,
+      session_time: e.session_time?.trim() || null,
+      id: uid('att'),
+      recorded_by: actorId,
+      updated_by: actorId,
+      created_at: now,
+      updated_at: now,
+    }));
+    setAttendance((prev) => [...createdLogs, ...prev]);
+
+    const balanceDeltas = new Map<string, number>();
+    for (const e of entries) {
+      if (e.classes_deducted !== 0) {
+        balanceDeltas.set(e.student_id, (balanceDeltas.get(e.student_id) ?? 0) + e.classes_deducted);
+      }
+    }
+    if (balanceDeltas.size > 0) {
+      setStudents((prev) =>
+        prev.map((s) => {
+          const delta = balanceDeltas.get(s.id);
+          return delta ? { ...s, balance_classes: s.balance_classes - delta } : s;
+        }),
+      );
+    }
+    return { error: null, insertedCount: createdLogs.length };
+  };
+
   const updateAttendanceLog = async (
     id: string,
     patch: {
@@ -1237,6 +1307,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         addBatch,
         logAttendance,
         logBulkAttendance,
+        importAttendanceLogs,
         updateAttendanceLog,
         updateAttendanceCoachFee,
         deleteAttendanceLog,

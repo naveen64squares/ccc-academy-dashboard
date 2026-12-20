@@ -15,9 +15,11 @@ import {
   Search,
   Sun,
   Trash2,
+  Upload,
   Wallet,
   X,
 } from 'lucide-react';
+import { ImportAttendanceCsvModal } from '../components/ImportAttendanceCsvModal';
 import { Modal } from '../components/Modal';
 import { StatusBadge } from '../components/StatusBadge';
 import { useAcademyData } from '../context/AcademyDataContext';
@@ -104,6 +106,7 @@ export function AttendancePage() {
   const [logsStudentFilter, setLogsStudentFilter] = useState('all');
   const [logsStudentSearch, setLogsStudentSearch] = useState('');
   const [logsSort, setLogsSort] = useState<'default' | 'fee_asc' | 'fee_desc'>('default');
+  const [showImportCsv, setShowImportCsv] = useState(false);
   const [inlineFeeDrafts, setInlineFeeDrafts] = useState<Record<string, string>>({});
   const [savingFeeId, setSavingFeeId] = useState<string | null>(null);
   const [savedFeeId, setSavedFeeId] = useState<string | null>(null);
@@ -490,7 +493,18 @@ export function AttendancePage() {
         </div>
 
         {canLog && (
-          <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setShowImportCsv(true)}
+                className="btn-secondary text-xs py-2"
+              >
+                <Upload className="h-4 w-4 text-gold-600" />
+                Import CSV
+              </button>
+            )}
+            <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1">
             <button
               type="button"
               onClick={() => setActiveTab('sheet')}
@@ -521,6 +535,7 @@ export function AttendancePage() {
               <Wallet className="h-3.5 w-3.5" />
               Coach Payroll
             </button>
+            </div>
           </div>
         )}
       </div>
@@ -1449,6 +1464,16 @@ export function AttendancePage() {
           </div>
         )}
       </Modal>
+
+      <ImportAttendanceCsvModal
+        open={showImportCsv}
+        onClose={() => setShowImportCsv(false)}
+        onImported={(summary) => {
+          setActiveTab('logs');
+          setToast(summary);
+          setTimeout(() => setToast(null), 6000);
+        }}
+      />
     </div>
   );
 }
