@@ -111,7 +111,6 @@ export interface Student {
   parent_name?: string | null;
   parent_email?: string | null;
   parent_phone?: string | null;
-  parent_whatsapp?: string | null;
   batch_start_date?: string | null;
   package_size?: number | null;
   country: string;

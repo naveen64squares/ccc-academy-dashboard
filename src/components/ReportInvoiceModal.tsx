@@ -126,7 +126,7 @@ export function ReportInvoiceModal({ student, coach, onClose }: ReportInvoiceMod
     setAmount(String(defaultAmount));
     setPaymentDetails(DEFAULT_PAYMENT_DETAILS);
     setInvoiceNotes(DEFAULT_INVOICE_NOTES);
-    setWhatsappNumber(student.parent_whatsapp || student.parent_phone || student.phone || '');
+    setWhatsappNumber(student.parent_phone || student.phone || '');
     setStatusMessage(null);
     setLogsError(null);
   }, [student, feePlans, todayStr]);
@@ -464,7 +464,7 @@ export function ReportInvoiceModal({ student, coach, onClose }: ReportInvoiceMod
             </div>
             <div>
               <label htmlFor="ri-whatsapp" className="label-text">
-                Parent WhatsApp
+                Parent Phone / WhatsApp
               </label>
               <input
                 id="ri-whatsapp"
@@ -562,7 +562,7 @@ export function ReportInvoiceModal({ student, coach, onClose }: ReportInvoiceMod
             </a>
           ) : (
             <span className="text-[11px] text-amber-700 font-medium">
-              Enter Parent WhatsApp above to enable WhatsApp send
+              Enter Parent Phone / WhatsApp above to enable WhatsApp send
             </span>
           )}
         </div>

@@ -321,7 +321,6 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         parent_name: student.parent_name?.trim() || null,
         parent_email: student.parent_email?.trim() || null,
         parent_phone: student.parent_phone?.trim() || null,
-        parent_whatsapp: student.parent_whatsapp?.trim() || null,
         batch_start_date: student.batch_start_date?.trim() || null,
         package_size:
           student.package_size && Number.isFinite(Number(student.package_size)) && Number(student.package_size) > 0
@@ -379,12 +378,6 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         payload.parent_phone =
           typeof payload.parent_phone === 'string' && payload.parent_phone.trim()
             ? payload.parent_phone.trim()
-            : null;
-      }
-      if ('parent_whatsapp' in payload) {
-        payload.parent_whatsapp =
-          typeof payload.parent_whatsapp === 'string' && payload.parent_whatsapp.trim()
-            ? payload.parent_whatsapp.trim()
             : null;
       }
       if ('batch_start_date' in payload) {

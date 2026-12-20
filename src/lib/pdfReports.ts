@@ -432,7 +432,7 @@ export async function downloadInvoicePdf({
     doc.text(`Parent: ${student.parent_name}`, marginX + 5, leftY);
     leftY += 4.8;
   }
-  const phoneDisplay = student.parent_whatsapp || student.parent_phone || student.phone;
+  const phoneDisplay = student.parent_phone || student.phone;
   if (phoneDisplay) {
     doc.text(`WhatsApp / Phone: ${phoneDisplay}`, marginX + 5, leftY);
     leftY += 4.8;

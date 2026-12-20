@@ -175,7 +175,6 @@ export function StudentsPage() {
         (s.student_code ?? '').toLowerCase().includes(q) ||
         (s.email ?? '').toLowerCase().includes(q) ||
         (s.parent_phone ?? '').toLowerCase().includes(q) ||
-        (s.parent_whatsapp ?? '').toLowerCase().includes(q) ||
         s.country.toLowerCase().includes(q);
       const matchesStatus = statusFilter === 'all' || s.status === statusFilter;
       const matchesCoach = coachFilter === 'all' || s.assigned_coach_id === coachFilter;
@@ -254,7 +253,6 @@ export function StudentsPage() {
     email: '',
     parent_name: '',
     parent_phone: '',
-    parent_whatsapp: '',
     batch_start_date: '',
     package_size: '8',
     country: 'India',
@@ -296,7 +294,6 @@ export function StudentsPage() {
       email: student.email ?? '',
       parent_name: student.parent_name ?? '',
       parent_phone: student.parent_phone ?? '',
-      parent_whatsapp: student.parent_whatsapp ?? '',
       batch_start_date: student.batch_start_date ?? '',
       package_size: String(student.package_size ?? 8),
       country: student.country,
@@ -334,10 +331,10 @@ export function StudentsPage() {
         ? Math.round(parsedPackageSize)
         : 8;
 
-    // Assigned coaches editing their own student update only batch_start_date, parent_whatsapp, and package_size
+    // Assigned coaches editing their own student update only batch_start_date, parent_phone, and package_size
     if (editingStudent && !isAdmin) {
       const coachPatch = {
-        parent_whatsapp: form.parent_whatsapp.trim() || null,
+        parent_phone: form.parent_phone.trim() || null,
         batch_start_date: form.batch_start_date.trim() || null,
         package_size: normalizedPackageSize,
       };
@@ -375,7 +372,6 @@ export function StudentsPage() {
       phone: form.parent_phone.trim() || null,
       parent_name: form.parent_name.trim() || null,
       parent_phone: form.parent_phone.trim() || null,
-      parent_whatsapp: form.parent_whatsapp.trim() || null,
       batch_start_date: form.batch_start_date.trim() || null,
       package_size: normalizedPackageSize,
       country: form.country.trim() || 'India',
@@ -749,9 +745,9 @@ export function StudentsPage() {
                           <div className="text-xs font-medium text-slate-800">
                             {s.parent_name || '—'}
                           </div>
-                          {s.parent_whatsapp && (
-                            <div className="mt-0.5 text-[11px] font-medium text-emerald-700">
-                              WA: {s.parent_whatsapp}
+                          {s.parent_phone && (
+                            <div className="mt-0.5 text-[11px] font-medium text-slate-600">
+                              {s.parent_phone}
                             </div>
                           )}
                           <div className="mt-0.5 flex items-center gap-1 text-[11px] text-slate-500">
@@ -799,10 +795,10 @@ export function StudentsPage() {
                         </td>
                         <td className="px-5 py-3.5 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-2">
-                            {(isUrgent || isWarning) && (s.parent_whatsapp || s.parent_phone) && (
+                            {(isUrgent || isWarning) && s.parent_phone && (
                               <a
                                 href={buildWhatsAppReminderUrl(
-                                  (s.parent_whatsapp || s.parent_phone)!,
+                                  s.parent_phone,
                                   s.full_name,
                                   s.balance_classes,
                                   s.fee_plan,
@@ -957,8 +953,8 @@ export function StudentsPage() {
         <form onSubmit={(e) => void handleSave(e)} className="grid gap-4 sm:grid-cols-2">
           {!isAdmin && editingStudent && (
             <div className="sm:col-span-2 rounded-lg border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs text-sky-800">
-              Assigned Coach view: you can update <strong>Batch Start Date</strong>,{' '}
-              <strong>Parent WhatsApp</strong>, and <strong>Package Size</strong> for{' '}
+              Assigned Coach view: you can update <strong>Parent Phone / WhatsApp</strong>,{' '}
+              <strong>Batch Start Date</strong>, and <strong>Package Size</strong> for{' '}
               <strong>{editingStudent.full_name}</strong>.
             </div>
           )}
@@ -994,23 +990,14 @@ export function StudentsPage() {
               className="input-field"
             />
           </div>
+            </>
+          )}
+
           <div>
             <label className="label-text">Parent Phone / WhatsApp (Optional)</label>
             <input
               value={form.parent_phone}
               onChange={(e) => setForm({ ...form, parent_phone: e.target.value })}
-              className="input-field"
-              placeholder="Leave blank if not applicable"
-            />
-          </div>
-            </>
-          )}
-
-          <div>
-            <label className="label-text">Parent WhatsApp (Report &amp; Invoice)</label>
-            <input
-              value={form.parent_whatsapp}
-              onChange={(e) => setForm({ ...form, parent_whatsapp: e.target.value })}
               className="input-field"
               placeholder="e.g. +91 98422 00000"
             />

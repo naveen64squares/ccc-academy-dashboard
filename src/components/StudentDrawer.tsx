@@ -85,10 +85,9 @@ export function StudentDrawer({
   const isUrgent = student.balance_classes <= 0;
   const isLow = student.balance_classes > 0 && student.balance_classes <= 2;
 
-  const waContact = student.parent_whatsapp || student.parent_phone;
-  const waUrl = waContact
+  const waUrl = student.parent_phone
     ? buildWhatsAppReminderUrl(
-        waContact,
+        student.parent_phone,
         student.full_name,
         student.balance_classes,
         student.fee_plan,
@@ -260,12 +259,6 @@ export function StudentDrawer({
                 <Phone className="h-3.5 w-3.5 text-slate-400" />
                 {student.parent_phone || '—'}
               </p>
-              {student.parent_whatsapp && (
-                <p className="flex items-center gap-1.5 text-emerald-700 font-medium">
-                  <MessageCircle className="h-3.5 w-3.5 text-emerald-600" />
-                  WA: {student.parent_whatsapp}
-                </p>
-              )}
               <p className="flex items-center gap-1.5 text-slate-600 truncate">
                 <Mail className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                 {student.parent_email || student.email || '—'}
