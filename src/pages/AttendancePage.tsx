@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   CalendarCheck2,
   Check,
   CheckCircle2,
@@ -100,6 +103,7 @@ export function AttendancePage() {
   const [logsCoachFilter, setLogsCoachFilter] = useState('all');
   const [logsStudentFilter, setLogsStudentFilter] = useState('all');
   const [logsStudentSearch, setLogsStudentSearch] = useState('');
+  const [logsSort, setLogsSort] = useState<'default' | 'fee_asc' | 'fee_desc'>('default');
   const [inlineFeeDrafts, setInlineFeeDrafts] = useState<Record<string, string>>({});
   const [savingFeeId, setSavingFeeId] = useState<string | null>(null);
   const [savedFeeId, setSavedFeeId] = useState<string | null>(null);
@@ -396,7 +400,16 @@ export function AttendancePage() {
             false);
         return matchStatus && matchMonth && matchCoach && matchStudentId && matchStudentSearch;
       })
-      .sort((a, b) => b.session_date.localeCompare(a.session_date));
+      .sort((a, b) => {
+        if (isAdmin && logsSort === 'fee_asc') {
+          const diff = Number(a.coach_fee ?? 0) - Number(b.coach_fee ?? 0);
+          if (diff !== 0) return diff;
+        } else if (isAdmin && logsSort === 'fee_desc') {
+          const diff = Number(b.coach_fee ?? 0) - Number(a.coach_fee ?? 0);
+          if (diff !== 0) return diff;
+        }
+        return b.session_date.localeCompare(a.session_date);
+      });
   }, [
     attendance,
     students,
@@ -410,7 +423,14 @@ export function AttendancePage() {
     logsCoachFilter,
     logsStudentFilter,
     logsStudentSearch,
+    logsSort,
   ]);
+
+  const handleToggleCoachFeeSort = () => {
+    setLogsSort((prev) =>
+      prev === 'default' ? 'fee_asc' : prev === 'fee_asc' ? 'fee_desc' : 'default',
+    );
+  };
 
   const monthlyCoachFeeTotal = useMemo(
     () => visibleLogs.reduce((sum, l) => sum + (Number(l.coach_fee) || 0), 0),
@@ -903,23 +923,44 @@ export function AttendancePage() {
             </div>
           )}
 
-          <div className="flex flex-wrap items-center gap-2">
-            {(
-              ['all', 'present', 'absent_unexcused', 'absent_excused', 'rescheduled', 'holiday'] as const
-            ).map((st) => (
-              <button
-                key={st}
-                type="button"
-                onClick={() => setStatusFilter(st)}
-                className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ring-1 ring-inset ${
-                  statusFilter === st
-                    ? 'bg-navy-900 text-gold-300 ring-navy-900'
-                    : 'bg-white text-slate-600 ring-slate-200 hover:bg-slate-50'
-                }`}
-              >
-                {st === 'all' ? 'All Logs' : ATTENDANCE_STATUS_LABELS[st]}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {(
+                ['all', 'present', 'absent_unexcused', 'absent_excused', 'rescheduled', 'holiday'] as const
+              ).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setStatusFilter(st)}
+                  className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ring-1 ring-inset ${
+                    statusFilter === st
+                      ? 'bg-navy-900 text-gold-300 ring-navy-900'
+                      : 'bg-white text-slate-600 ring-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  {st === 'all' ? 'All Logs' : ATTENDANCE_STATUS_LABELS[st]}
+                </button>
+              ))}
+            </div>
+
+            {isAdmin && (
+              <div className="flex items-center gap-2">
+                <label htmlFor="logs-sort-select" className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Sort by
+                </label>
+                <select
+                  id="logs-sort-select"
+                  value={logsSort}
+                  onChange={(e) => setLogsSort(e.target.value as 'default' | 'fee_asc' | 'fee_desc')}
+                  className="input-field w-auto py-1.5 text-xs"
+                  aria-label="Sort attendance logs"
+                >
+                  <option value="default">Default (Date: Newest first)</option>
+                  <option value="fee_asc">Fee (Low → High / Unpriced first)</option>
+                  <option value="fee_desc">Fee (High → Low)</option>
+                </select>
+              </div>
+            )}
           </div>
 
           <div className="card overflow-hidden">
@@ -934,7 +975,42 @@ export function AttendancePage() {
                     <th className="px-4 py-3.5">Coach</th>
                     <th className="px-4 py-3.5">Status</th>
                     <th className="px-4 py-3.5 text-center">Deducted</th>
-                    {isAdmin && <th className="px-4 py-3.5">Coach Fee</th>}
+                    {isAdmin && (
+                      <th
+                        className="px-4 py-3.5"
+                        aria-sort={
+                          logsSort === 'fee_asc'
+                            ? 'ascending'
+                            : logsSort === 'fee_desc'
+                              ? 'descending'
+                              : 'none'
+                        }
+                      >
+                        <button
+                          type="button"
+                          onClick={handleToggleCoachFeeSort}
+                          className={`inline-flex items-center gap-1 uppercase tracking-wider transition-colors hover:text-navy-900 ${
+                            logsSort !== 'default' ? 'text-navy-900 font-bold' : 'text-slate-500'
+                          }`}
+                          title={
+                            logsSort === 'default'
+                              ? 'Sort by Coach Fee: Low → High (unpriced first)'
+                              : logsSort === 'fee_asc'
+                                ? 'Sort by Coach Fee: High → Low'
+                                : 'Reset to Date: Newest first'
+                          }
+                        >
+                          Coach Fee
+                          {logsSort === 'fee_asc' ? (
+                            <ArrowUp className="h-3.5 w-3.5 text-gold-600" />
+                          ) : logsSort === 'fee_desc' ? (
+                            <ArrowDown className="h-3.5 w-3.5 text-gold-600" />
+                          ) : (
+                            <ArrowUpDown className="h-3.5 w-3.5 text-slate-400" />
+                          )}
+                        </button>
+                      </th>
+                    )}
                     <th className="px-4 py-3.5">Notes</th>
                     {isAdmin && <th className="px-5 py-3.5 text-right">Actions</th>}
                   </tr>
