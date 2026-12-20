@@ -93,7 +93,7 @@ export function StudentsPage() {
       const matchesQ =
         !q ||
         s.full_name.toLowerCase().includes(q) ||
-        s.parent_name.toLowerCase().includes(q) ||
+        (s.parent_name ?? '').toLowerCase().includes(q) ||
         s.student_code.toLowerCase().includes(q) ||
         s.email.toLowerCase().includes(q) ||
         s.parent_phone.toLowerCase().includes(q) ||
@@ -164,7 +164,7 @@ export function StudentsPage() {
       full_name: form.full_name.trim(),
       email: form.email.trim(),
       phone: form.parent_phone.trim(),
-      parent_name: form.parent_name.trim(),
+      parent_name: form.parent_name.trim() || null,
       parent_phone: form.parent_phone.trim(),
       country: form.country,
       timezone: form.timezone,
@@ -415,7 +415,9 @@ export function StudentsPage() {
                           </button>
                         </td>
                         <td className="px-4 py-3.5">
-                          <div className="text-xs font-medium text-slate-800">{s.parent_name}</div>
+                          <div className="text-xs font-medium text-slate-800">
+                            {s.parent_name || '—'}
+                          </div>
                           <div className="mt-0.5 flex items-center gap-1 text-[11px] text-slate-500">
                             <Globe2 className="h-3 w-3" />
                             {s.country} · {TIMEZONE_OFFSETS[s.timezone] ?? s.timezone}
@@ -567,11 +569,11 @@ export function StudentsPage() {
             />
           </div>
           <div>
-            <label className="label-text">Parent Name</label>
+            <label className="label-text">Parent Name (Optional)</label>
             <input
-              required
               value={form.parent_name}
               onChange={(e) => setForm({ ...form, parent_name: e.target.value })}
+              placeholder="Leave blank if not applicable"
               className="input-field"
             />
           </div>

@@ -159,7 +159,7 @@ create table if not exists public.students (
   full_name text not null,
   email text unique not null,
   phone text,
-  parent_name text not null,
+  parent_name text,
   parent_email text,
   parent_phone text not null,
   country text not null default 'India',

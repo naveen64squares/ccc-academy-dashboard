@@ -176,7 +176,7 @@ export function DashboardPage() {
                       <div className="min-w-0">
                         <p className="truncate text-xs font-semibold text-navy-900">{s.full_name}</p>
                         <p className="truncate text-[11px] text-slate-500">
-                          {s.parent_name} · {s.country}
+                          {s.parent_name ? `${s.parent_name} · ` : ''}{s.country}
                         </p>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
@@ -651,7 +651,7 @@ export function DashboardPage() {
                     <div className="min-w-0">
                       <p className="truncate text-xs font-semibold text-navy-900">{s.full_name}</p>
                       <p className="truncate text-[11px] text-slate-500">
-                        {s.parent_name} · {s.country}
+                        {s.parent_name ? `${s.parent_name} · ` : ''}{s.country}
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
@@ -669,7 +669,7 @@ export function DashboardPage() {
                         )}
                         target="_blank"
                         rel="noreferrer"
-                        title={`Send WhatsApp reminder to ${s.parent_name}`}
+                        title={`Send WhatsApp reminder to ${s.parent_name || s.full_name}`}
                         className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
                       >
                         <MessageCircle className="h-3 w-3" />

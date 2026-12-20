@@ -219,7 +219,7 @@ export function StudentDrawer({
               <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                 Contact &amp; Parent
               </p>
-              <p className="font-semibold text-navy-900">{student.parent_name}</p>
+              <p className="font-semibold text-navy-900">{student.parent_name || '—'}</p>
               <p className="flex items-center gap-1.5 text-slate-600">
                 <Phone className="h-3.5 w-3.5 text-slate-400" />
                 {student.parent_phone}

@@ -108,7 +108,7 @@ export interface Student {
   full_name: string;
   email: string;
   phone?: string | null;
-  parent_name: string;
+  parent_name?: string | null;
   parent_email?: string | null;
   parent_phone: string;
   country: string;
