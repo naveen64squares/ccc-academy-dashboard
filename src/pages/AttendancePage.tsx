@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CalendarCheck2,
+  Check,
   CheckCircle2,
   ClipboardList,
   IndianRupee,
@@ -68,6 +69,7 @@ export function AttendancePage() {
     batches,
     logBulkAttendance,
     updateAttendanceLog,
+    updateAttendanceCoachFee,
     deleteAttendanceLog,
   } = useAcademyData();
 
@@ -92,6 +94,11 @@ export function AttendancePage() {
   const [marks, setMarks] = useState<Record<string, SheetStatus>>({});
   const [notesMap, setNotesMap] = useState<Record<string, string>>({});
   const [statusFilter, setStatusFilter] = useState('all');
+  const [logsMonth, setLogsMonth] = useState(todayStr.slice(0, 7));
+  const [logsCoachFilter, setLogsCoachFilter] = useState('all');
+  const [inlineFeeDrafts, setInlineFeeDrafts] = useState<Record<string, string>>({});
+  const [savingFeeId, setSavingFeeId] = useState<string | null>(null);
+  const [savedFeeId, setSavedFeeId] = useState<string | null>(null);
   const [payrollMonth, setPayrollMonth] = useState(todayStr.slice(0, 7));
   const [savingSheet, setSavingSheet] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -105,6 +112,7 @@ export function AttendancePage() {
   const [editCoachId, setEditCoachId] = useState<string>('');
   const [editStatus, setEditStatus] = useState<AttendanceStatus>('present');
   const [editDeducted, setEditDeducted] = useState<string>('1');
+  const [editCoachFee, setEditCoachFee] = useState<string>('0');
   const [editNotes, setEditNotes] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
@@ -240,6 +248,7 @@ export function AttendancePage() {
     setEditCoachId(log.coach_id ?? '');
     setEditStatus(log.status);
     setEditDeducted(String(log.classes_deducted));
+    setEditCoachFee(String(Number(log.coach_fee ?? 0)));
     setEditNotes(log.notes ?? '');
     setEditError(null);
   };
@@ -250,6 +259,7 @@ export function AttendancePage() {
     setSavingEdit(true);
     setEditError(null);
     const parsedDeducted = Math.max(0, Number(editDeducted) || 0);
+    const parsedCoachFee = Math.max(0, Number(editCoachFee) || 0);
     const { error } = await updateAttendanceLog(editingLog.id, {
       session_date: editDate,
       session_time: editTime.trim() || null,
@@ -257,6 +267,7 @@ export function AttendancePage() {
       coach_id: editCoachId || null,
       status: editStatus,
       classes_deducted: parsedDeducted,
+      coach_fee: parsedCoachFee,
       notes: editNotes,
     });
     setSavingEdit(false);
@@ -299,6 +310,50 @@ export function AttendancePage() {
 
   const isPastDate = sessionDate < todayStr;
 
+  const handleSaveInlineFee = async (log: AttendanceLog) => {
+    if (!isAdmin) return;
+    const raw = inlineFeeDrafts[log.id];
+    if (raw === undefined) return;
+    const parsed = raw.trim() === '' ? 0 : Number(raw);
+    if (!Number.isFinite(parsed) || parsed < 0) return;
+    if (parsed === Number(log.coach_fee ?? 0)) {
+      setInlineFeeDrafts((prev) => {
+        const next = { ...prev };
+        delete next[log.id];
+        return next;
+      });
+      return;
+    }
+
+    setSavingFeeId(log.id);
+    setErrorToast(null);
+    const { error } = await updateAttendanceCoachFee(log.id, parsed);
+    setSavingFeeId(null);
+
+    if (error) {
+      setErrorToast(`Failed to save coach fee: ${error}`);
+      return;
+    }
+
+    setInlineFeeDrafts((prev) => {
+      const next = { ...prev };
+      delete next[log.id];
+      return next;
+    });
+    setSavedFeeId(log.id);
+    setToast(`Coach fee updated to ${formatCurrency(parsed, 'INR')}.`);
+    setTimeout(() => setSavedFeeId((cur) => (cur === log.id ? null : cur)), 2500);
+    setTimeout(() => setToast(null), 3000);
+  };
+
+  const monthLabel = useMemo(() => {
+    const [y, m] = logsMonth.split('-').map(Number);
+    if (!y || !m) return logsMonth;
+    return new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric' }).format(
+      new Date(y, m - 1, 1),
+    );
+  }, [logsMonth]);
+
   const visibleLogs = useMemo(() => {
     const base = isAdmin
       ? attendance
@@ -306,9 +361,23 @@ export function AttendancePage() {
         ? attendance.filter((a) => a.coach_id === coachId)
         : attendance.filter((a) => a.student_id === studentId);
     return base
-      .filter((l) => statusFilter === 'all' || l.status === statusFilter)
+      .filter((l) => {
+        const matchStatus = statusFilter === 'all' || l.status === statusFilter;
+        const matchMonth = !isAdmin || !logsMonth || l.session_date.startsWith(logsMonth);
+        const matchCoach = !isAdmin || logsCoachFilter === 'all' || l.coach_id === logsCoachFilter;
+        return matchStatus && matchMonth && matchCoach;
+      })
       .sort((a, b) => b.session_date.localeCompare(a.session_date));
-  }, [attendance, isAdmin, isCoach, coachId, studentId, statusFilter]);
+  }, [attendance, isAdmin, isCoach, coachId, studentId, statusFilter, logsMonth, logsCoachFilter]);
+
+  const monthlyCoachFeeTotal = useMemo(
+    () => visibleLogs.reduce((sum, l) => sum + (Number(l.coach_fee) || 0), 0),
+    [visibleLogs],
+  );
+  const pricedClassesCount = useMemo(
+    () => visibleLogs.filter((l) => Number(l.coach_fee) > 0).length,
+    [visibleLogs],
+  );
 
   const payrollSummary = useMemo(() => {
     const targetCoaches = isAdmin ? coaches : coaches.filter((c) => c.id === coachId);
@@ -661,6 +730,52 @@ export function AttendancePage() {
       {/* TAB 2: SESSION HISTORY LOGS */}
       {(isStudent || activeTab === 'logs') && (
         <div className="space-y-4">
+          {/* Monthly Coach Fee Total Summary Card (Master Admin) */}
+          {isAdmin && (
+            <div className="card p-4 flex flex-wrap items-center justify-between gap-4 border-l-4 border-l-gold-500">
+              <div className="flex flex-wrap items-center gap-4">
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    Total Coach Fees ({monthLabel})
+                  </p>
+                  <div className="mt-1 flex flex-wrap items-baseline gap-2.5">
+                    <span className="text-2xl font-bold text-navy-900">
+                      {formatCurrency(monthlyCoachFeeTotal, 'INR')}
+                    </span>
+                    <span className="rounded-full bg-gold-50 px-2.5 py-0.5 text-[11px] font-semibold text-gold-800 ring-1 ring-inset ring-gold-200">
+                      {visibleLogs.length} {visibleLogs.length === 1 ? 'class' : 'classes'} ·{' '}
+                      {pricedClassesCount} priced
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <input
+                  type="month"
+                  value={logsMonth}
+                  onChange={(e) => setLogsMonth(e.target.value)}
+                  className="input-field w-auto text-xs"
+                  aria-label="Filter logs by month"
+                />
+                <select
+                  value={logsCoachFilter}
+                  onChange={(e) => setLogsCoachFilter(e.target.value)}
+                  className="input-field w-auto text-xs"
+                  aria-label="Filter logs by coach"
+                >
+                  <option value="all">All Coaches</option>
+                  {coaches.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.title ? `${c.title} ` : ''}
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center gap-2">
             {(
               ['all', 'present', 'absent_unexcused', 'absent_excused', 'rescheduled', 'holiday'] as const
@@ -692,6 +807,7 @@ export function AttendancePage() {
                     <th className="px-4 py-3.5">Coach</th>
                     <th className="px-4 py-3.5">Status</th>
                     <th className="px-4 py-3.5 text-center">Deducted</th>
+                    {isAdmin && <th className="px-4 py-3.5">Coach Fee</th>}
                     <th className="px-4 py-3.5">Notes</th>
                     {isAdmin && <th className="px-5 py-3.5 text-right">Actions</th>}
                   </tr>
@@ -740,6 +856,55 @@ export function AttendancePage() {
                         <td className="px-4 py-3.5 text-center text-xs font-semibold text-navy-900">
                           {log.classes_deducted}
                         </td>
+                        {isAdmin && (
+                          <td className="px-4 py-3.5 whitespace-nowrap">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-xs text-slate-400">₹</span>
+                              <input
+                                type="number"
+                                min="0"
+                                step="10"
+                                value={
+                                  inlineFeeDrafts[log.id] !== undefined
+                                    ? inlineFeeDrafts[log.id]
+                                    : Number(log.coach_fee ?? 0) > 0
+                                      ? String(Number(log.coach_fee))
+                                      : ''
+                                }
+                                placeholder="0"
+                                onChange={(e) =>
+                                  setInlineFeeDrafts((prev) => ({
+                                    ...prev,
+                                    [log.id]: e.target.value,
+                                  }))
+                                }
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    void handleSaveInlineFee(log);
+                                  }
+                                }}
+                                onBlur={() => void handleSaveInlineFee(log)}
+                                aria-label="Coach fee in INR"
+                                className="w-20 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-navy-900 focus:border-gold-500 focus:outline-none focus:ring-2 focus:ring-gold-500/20"
+                              />
+                              {inlineFeeDrafts[log.id] !== undefined ? (
+                                <button
+                                  type="button"
+                                  disabled={savingFeeId === log.id}
+                                  onMouseDown={(e) => e.preventDefault()}
+                                  onClick={() => void handleSaveInlineFee(log)}
+                                  title="Save coach fee"
+                                  className="rounded-md bg-navy-900 p-1 text-gold-300 hover:bg-navy-800 disabled:opacity-50"
+                                >
+                                  <Check className="h-3.5 w-3.5" />
+                                </button>
+                              ) : savedFeeId === log.id ? (
+                                <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                              ) : null}
+                            </div>
+                          </td>
+                        )}
                         <td className="px-4 py-3.5 text-xs text-slate-500 max-w-xs">
                           {log.notes ?? '—'}
                         </td>
@@ -966,6 +1131,18 @@ export function AttendancePage() {
                   step="0.5"
                   value={editDeducted}
                   onChange={(e) => setEditDeducted(e.target.value)}
+                  className="input-field"
+                />
+              </div>
+              <div>
+                <label className="label-text">Coach Fee (₹)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="10"
+                  value={editCoachFee}
+                  onChange={(e) => setEditCoachFee(e.target.value)}
+                  placeholder="e.g. 500"
                   className="input-field"
                 />
               </div>

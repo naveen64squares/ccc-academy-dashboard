@@ -79,9 +79,11 @@ interface AcademyDataContextValue {
       coach_id: string | null;
       status: AttendanceLog['status'];
       classes_deducted: number;
+      coach_fee?: number;
       notes: string | null;
     },
   ) => Promise<{ error: string | null }>;
+  updateAttendanceCoachFee: (id: string, coachFee: number) => Promise<{ error: string | null }>;
   deleteAttendanceLog: (id: string) => Promise<{ error: string | null }>;
   recordPayment: (
     payment: Omit<Payment, 'id' | 'created_at' | 'inr_equivalent' | 'receipt_ref'> & {
@@ -712,6 +714,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
       coach_id: string | null;
       status: AttendanceLog['status'];
       classes_deducted: number;
+      coach_fee?: number;
       notes: string | null;
     },
   ): Promise<{ error: string | null }> => {
@@ -719,6 +722,10 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
     if (!existing) return { error: 'Attendance record not found.' };
 
     const newDeducted = Number.isFinite(patch.classes_deducted) ? patch.classes_deducted : 0;
+    const cleanFee =
+      patch.coach_fee !== undefined && Number.isFinite(patch.coach_fee) && patch.coach_fee >= 0
+        ? patch.coach_fee
+        : Number(existing.coach_fee ?? 0);
     const cleanTime = patch.session_time?.trim() || null;
     const delta = newDeducted - existing.classes_deducted;
     const now = new Date().toISOString();
@@ -735,6 +742,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
           coach_id: patch.coach_id || null,
           status: patch.status,
           classes_deducted: newDeducted,
+          coach_fee: cleanFee,
           notes: patch.notes?.trim() || null,
           updated_by: actorId,
           updated_at: now,
@@ -766,6 +774,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
               coach_id: patch.coach_id || null,
               status: patch.status,
               classes_deducted: newDeducted,
+              coach_fee: cleanFee,
               notes: patch.notes?.trim() || null,
               updated_by: actorId,
               updated_at: now,
@@ -780,6 +789,44 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         ),
       );
     }
+    return { error: null };
+  };
+
+  const updateAttendanceCoachFee = async (
+    id: string,
+    coachFee: number,
+  ): Promise<{ error: string | null }> => {
+    const cleanFee = Number.isFinite(coachFee) && coachFee >= 0 ? coachFee : 0;
+    const now = new Date().toISOString();
+    const actorId = user?.id ?? null;
+
+    const client = supabase;
+    if (isLiveMode && client) {
+      const { error } = await client
+        .from('attendance_logs')
+        .update({
+          coach_fee: cleanFee,
+          updated_by: actorId,
+          updated_at: now,
+        })
+        .eq('id', id);
+      if (error) {
+        console.error('[Supabase] Failed to update coach_fee:', error);
+        return { error: error.message };
+      }
+      setAttendance((prev) =>
+        prev.map((l) =>
+          l.id === id ? { ...l, coach_fee: cleanFee, updated_by: actorId, updated_at: now } : l,
+        ),
+      );
+      return { error: null };
+    }
+
+    setAttendance((prev) =>
+      prev.map((l) =>
+        l.id === id ? { ...l, coach_fee: cleanFee, updated_by: actorId, updated_at: now } : l,
+      ),
+    );
     return { error: null };
   };
 
@@ -1033,6 +1080,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         logAttendance,
         logBulkAttendance,
         updateAttendanceLog,
+        updateAttendanceCoachFee,
         deleteAttendanceLog,
         recordPayment,
         markPaymentPaid,

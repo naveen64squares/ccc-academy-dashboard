@@ -199,6 +199,7 @@ create table if not exists public.attendance_logs (
   session_time time,
   status public.attendance_status not null,
   classes_deducted numeric(4, 2) not null default 1 check (classes_deducted >= 0),
+  coach_fee numeric(10, 2) not null default 0 check (coach_fee >= 0),
   notes text,
   recorded_by uuid references public.profiles (id) on delete set null,
   updated_by uuid references public.profiles (id) on delete set null,

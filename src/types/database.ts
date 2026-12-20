@@ -136,6 +136,7 @@ export interface AttendanceLog {
   session_time?: string | null;
   status: AttendanceStatus;
   classes_deducted: number;
+  coach_fee?: number | null;
   notes?: string | null;
   recorded_by?: string | null;
   updated_by?: string | null;
