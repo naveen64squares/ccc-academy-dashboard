@@ -50,8 +50,25 @@ function generateInvoiceNumber(student: Student): string {
   return `INV-${ym}-${suffix}`;
 }
 
-const DEFAULT_PAYMENT_DETAILS =
-  'UPI / GPay / PhonePe / Bank Transfer (Coimbatore Chess Centre).\nPlease reply on WhatsApp with the payment screenshot once completed so we can credit the next batch.';
+const DEFAULT_PAYMENT_DETAILS = [
+  'The payment can be made to the below mentioned account',
+  '',
+  'ICICI BANK DETAILS:',
+  'Account Name: RENUKA DEVI S',
+  'Account Number: 3809 0150 1005',
+  'Bank Name: ICICI Bank',
+  'IFSC Code: ICIC0003809',
+  'Branch Name: Kinathukadavu, Coimbatore, Tamil Nadu.',
+  'GPay: 9360595526',
+].join('\n');
+
+const DEFAULT_INVOICE_NOTES = [
+  'Terms & Conditions:',
+  '• Offers and discounts if any are exclusively for the recipient of this invoice and cannot be given to anyone else.',
+  '• Payment is due within 7 days of the invoice date.',
+  '• All offers and discounts expire on the due date. After that, the regular price will be charged.',
+  '• We reserve the right to revoke the discounts or offers provided to anyone at any time.',
+].join('\n');
 
 export function ReportInvoiceModal({ student, coach, onClose }: ReportInvoiceModalProps) {
   const { attendance, feePlans, isLiveMode } = useAcademyData();
@@ -68,11 +85,11 @@ export function ReportInvoiceModal({ student, coach, onClose }: ReportInvoiceMod
   // Invoice fields
   const [invoiceNumber, setInvoiceNumber] = useState('');
   const [issueDate, setIssueDate] = useState(todayStr);
-  const [dueDate, setDueDate] = useState(addDays(todayStr, 5));
+  const [dueDate, setDueDate] = useState(addDays(todayStr, 7));
   const [currency, setCurrency] = useState<CurrencyCode>('INR');
   const [amount, setAmount] = useState('0');
   const [paymentDetails, setPaymentDetails] = useState(DEFAULT_PAYMENT_DETAILS);
-  const [invoiceNotes, setInvoiceNotes] = useState('');
+  const [invoiceNotes, setInvoiceNotes] = useState(DEFAULT_INVOICE_NOTES);
   const [whatsappNumber, setWhatsappNumber] = useState('');
 
   const [generatingReport, setGeneratingReport] = useState(false);
@@ -92,7 +109,7 @@ export function ReportInvoiceModal({ student, coach, onClose }: ReportInvoiceMod
     setLimitToPackage(true);
     setInvoiceNumber(generateInvoiceNumber(student));
     setIssueDate(todayStr);
-    setDueDate(addDays(todayStr, 5));
+    setDueDate(addDays(todayStr, 7));
     setCurrency(student.currency);
 
     const matchedPlan =
@@ -108,7 +125,7 @@ export function ReportInvoiceModal({ student, coach, onClose }: ReportInvoiceMod
 
     setAmount(String(defaultAmount));
     setPaymentDetails(DEFAULT_PAYMENT_DETAILS);
-    setInvoiceNotes('');
+    setInvoiceNotes(DEFAULT_INVOICE_NOTES);
     setWhatsappNumber(student.parent_whatsapp || student.parent_phone || student.phone || '');
     setStatusMessage(null);
     setLogsError(null);
@@ -466,10 +483,10 @@ export function ReportInvoiceModal({ student, coach, onClose }: ReportInvoiceMod
             </label>
             <textarea
               id="ri-payment-details"
-              rows={2}
+              rows={8}
               value={paymentDetails}
               onChange={(e) => setPaymentDetails(e.target.value)}
-              className="input-field py-1.5 text-xs"
+              className="input-field py-2 text-xs leading-relaxed"
             />
           </div>
 
@@ -477,13 +494,13 @@ export function ReportInvoiceModal({ student, coach, onClose }: ReportInvoiceMod
             <label htmlFor="ri-notes" className="label-text">
               Invoice Notes (Optional)
             </label>
-            <input
+            <textarea
               id="ri-notes"
-              type="text"
+              rows={5}
               value={invoiceNotes}
               onChange={(e) => setInvoiceNotes(e.target.value)}
-              placeholder="e.g., Next batch starts Monday 5:30 PM IST"
-              className="input-field py-1.5 text-xs"
+              placeholder="Terms & Conditions or additional invoice notes"
+              className="input-field py-2 text-xs leading-relaxed"
             />
           </div>
         </div>

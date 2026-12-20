@@ -546,35 +546,140 @@ export async function downloadInvoicePdf({
 
   y += 26;
 
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const bottomLimit = pageHeight - 22;
+
+  type StructuredLine =
+    | { kind: 'spacer'; height: number }
+    | { kind: 'heading'; text: string; lines: string[] }
+    | { kind: 'bullet'; text: string; lines: string[] }
+    | { kind: 'text'; text: string; lines: string[] };
+
+  const LINE_H = 4.6;
+  const SPACER_H = 2.6;
+  const BULLET_INDENT = 4.2;
+
+  const layoutStructuredText = (raw: string, maxWidth: number): { items: StructuredLine[]; height: number } => {
+    doc.setFontSize(8.5);
+    const items: StructuredLine[] = [];
+    let totalH = 0;
+    const rawLines = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+
+    for (const line of rawLines) {
+      const trimmed = line.trim();
+      if (!trimmed) {
+        items.push({ kind: 'spacer', height: SPACER_H });
+        totalH += SPACER_H;
+        continue;
+      }
+
+      const bulletMatch = trimmed.match(/^(?:[•·●▪\-*])\s+(.*)$/);
+      if (bulletMatch) {
+        doc.setFont('helvetica', 'normal');
+        const wrapped = doc.splitTextToSize(bulletMatch[1].trim(), maxWidth - BULLET_INDENT) as string[];
+        items.push({ kind: 'bullet', text: bulletMatch[1].trim(), lines: wrapped });
+        totalH += wrapped.length * LINE_H + 0.6;
+        continue;
+      }
+
+      if (trimmed.endsWith(':') && trimmed.length <= 42) {
+        doc.setFont('helvetica', 'bold');
+        const wrapped = doc.splitTextToSize(trimmed, maxWidth) as string[];
+        items.push({ kind: 'heading', text: trimmed, lines: wrapped });
+        totalH += wrapped.length * LINE_H + 0.5;
+        continue;
+      }
+
+      doc.setFont('helvetica', 'normal');
+      const wrapped = doc.splitTextToSize(trimmed, maxWidth) as string[];
+      items.push({ kind: 'text', text: trimmed, lines: wrapped });
+      totalH += wrapped.length * LINE_H;
+    }
+
+    return { items, height: totalH };
+  };
+
+  const drawStructuredText = (items: StructuredLine[], x: number, startY: number, bulletColor: [number, number, number]) => {
+    let cursorY = startY;
+    doc.setFontSize(8.5);
+
+    for (const item of items) {
+      if (item.kind === 'spacer') {
+        cursorY += item.height;
+        continue;
+      }
+
+      if (item.kind === 'heading') {
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(...NAVY);
+        doc.text(item.lines, x, cursorY);
+        cursorY += item.lines.length * LINE_H + 0.5;
+        continue;
+      }
+
+      if (item.kind === 'bullet') {
+        doc.setFillColor(...bulletColor);
+        doc.circle(x + 1.4, cursorY - 0.9, 0.7, 'F');
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(...SLATE_700);
+        doc.text(item.lines, x + BULLET_INDENT, cursorY);
+        cursorY += item.lines.length * LINE_H + 0.6;
+        continue;
+      }
+
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(...SLATE_700);
+      doc.text(item.lines, x, cursorY);
+      cursorY += item.lines.length * LINE_H;
+    }
+
+    return cursorY;
+  };
+
   // Payment Details Card
-  const payLines = doc.splitTextToSize(paymentDetails.trim(), contentW - 10) as string[];
-  const payCardH = Math.max(22, payLines.length * 5 + 13);
-  doc.setFillColor(...SLATE_50);
-  doc.setDrawColor(...SLATE_200);
-  doc.roundedRect(marginX, y, contentW, payCardH, 2, 2, 'FD');
+  if (paymentDetails && paymentDetails.trim()) {
+    const payLayout = layoutStructuredText(paymentDetails.trim(), contentW - 10);
+    const payCardH = Math.max(24, payLayout.height + 14.5);
 
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
-  doc.setTextColor(...GOLD);
-  doc.text('PAYMENT DETAILS', marginX + 5, y + 7);
+    if (y + payCardH > bottomLimit) {
+      doc.addPage();
+      y = 20;
+    }
 
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.setTextColor(...SLATE_700);
-  doc.text(payLines, marginX + 5, y + 13);
+    doc.setFillColor(...SLATE_50);
+    doc.setDrawColor(...SLATE_200);
+    doc.roundedRect(marginX, y, contentW, payCardH, 2, 2, 'FD');
 
-  y += payCardH + 8;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(...GOLD);
+    doc.text('PAYMENT DETAILS', marginX + 5, y + 6.8);
 
+    drawStructuredText(payLayout.items, marginX + 5, y + 12.6, GOLD);
+
+    y += payCardH + 8;
+  }
+
+  // Invoice Notes / Terms & Conditions Card
   if (notes && notes.trim()) {
-    const noteLines = doc.splitTextToSize(notes.trim(), contentW - 10) as string[];
+    const noteLayout = layoutStructuredText(notes.trim(), contentW - 10);
+    const noteCardH = Math.max(20, noteLayout.height + 14);
+
+    if (y + noteCardH > bottomLimit) {
+      doc.addPage();
+      y = 20;
+    }
+
+    doc.setFillColor(...WHITE);
+    doc.setDrawColor(...SLATE_200);
+    doc.roundedRect(marginX, y, contentW, noteCardH, 2, 2, 'FD');
+
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8);
     doc.setTextColor(...SLATE_500);
-    doc.text('NOTES', marginX + 2, y);
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.5);
-    doc.setTextColor(...SLATE_700);
-    doc.text(noteLines, marginX + 2, y + 5);
+    doc.text('NOTES', marginX + 5, y + 6.8);
+
+    drawStructuredText(noteLayout.items, marginX + 5, y + 12.6, SLATE_500);
   }
 
   drawFooter(
