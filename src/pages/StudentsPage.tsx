@@ -2,6 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -29,6 +32,7 @@ import {
 import type { ClassType, CurrencyCode, Student, StudentStatus } from '../types/database';
 
 type BalanceFilter = 'all' | 'renewals' | 'warning' | 'urgent';
+type SortOption = 'default' | 'name_asc' | 'name_desc' | 'balance_asc' | 'balance_desc';
 type PlanOptionKey = 'offline_group' | 'online_group_8' | 'online_group_4' | 'one_on_one' | 'custom';
 
 const PROGRAM_OPTIONS: Array<{
@@ -104,6 +108,7 @@ export function StudentsPage() {
 
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [sortBy, setSortBy] = useState<SortOption>('default');
   const [coachFilter, setCoachFilter] = useState<string>('all');
   const [classTypeFilter, setClassTypeFilter] = useState<string>('all');
   const [regionFilter, setRegionFilter] = useState<string>('all');
@@ -152,7 +157,7 @@ export function StudentsPage() {
 
   const filteredStudents = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return scopedStudents.filter((s) => {
+    const matched = scopedStudents.filter((s) => {
       const matchesQ =
         !q ||
         s.full_name.toLowerCase().includes(q) ||
@@ -174,6 +179,23 @@ export function StudentsPage() {
         matchesQ && matchesStatus && matchesCoach && matchesType && matchesRegion && matchesBalance
       );
     });
+
+    if (sortBy === 'default') return matched;
+
+    return [...matched].sort((a, b) => {
+      switch (sortBy) {
+        case 'name_asc':
+          return a.full_name.localeCompare(b.full_name, undefined, { sensitivity: 'base' });
+        case 'name_desc':
+          return b.full_name.localeCompare(a.full_name, undefined, { sensitivity: 'base' });
+        case 'balance_asc':
+          return Number(a.balance_classes) - Number(b.balance_classes);
+        case 'balance_desc':
+          return Number(b.balance_classes) - Number(a.balance_classes);
+        default:
+          return 0;
+      }
+    });
   }, [
     scopedStudents,
     query,
@@ -182,7 +204,17 @@ export function StudentsPage() {
     classTypeFilter,
     regionFilter,
     balanceFilter,
+    sortBy,
   ]);
+
+  const toggleSort = (field: 'name' | 'balance') => {
+    setPage(1);
+    if (field === 'name') {
+      setSortBy((prev) => (prev === 'name_asc' ? 'name_desc' : 'name_asc'));
+    } else {
+      setSortBy((prev) => (prev === 'balance_asc' ? 'balance_desc' : 'balance_asc'));
+    }
+  };
 
   const totalPages = Math.max(1, Math.ceil(filteredStudents.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -342,6 +374,7 @@ export function StudentsPage() {
   const clearAllFilters = () => {
     setQuery('');
     setStatusFilter('all');
+    setSortBy('default');
     setCoachFilter('all');
     setClassTypeFilter('all');
     setRegionFilter('all');
@@ -448,7 +481,7 @@ export function StudentsPage() {
       {/* Filters Bar */}
       <div className="card p-4">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-12">
-          <div className="relative lg:col-span-4">
+          <div className="relative lg:col-span-3">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
             <input
               type="text"
@@ -482,7 +515,7 @@ export function StudentsPage() {
               </select>
             </div>
           )}
-          <div className={isAdmin ? 'lg:col-span-2' : 'lg:col-span-3'}>
+          <div className={isAdmin ? 'lg:col-span-2' : 'lg:col-span-2'}>
             <select
               value={classTypeFilter}
               onChange={(e) => {
@@ -500,7 +533,7 @@ export function StudentsPage() {
               ))}
             </select>
           </div>
-          <div className={isAdmin ? 'lg:col-span-2' : 'lg:col-span-3'}>
+          <div className={isAdmin ? 'lg:col-span-2' : 'lg:col-span-2'}>
             <select
               value={regionFilter}
               onChange={(e) => {
@@ -518,14 +551,14 @@ export function StudentsPage() {
               ))}
             </select>
           </div>
-          <div className="lg:col-span-2">
+          <div className="lg:col-span-1">
             <select
               value={statusFilter}
               onChange={(e) => {
                 setStatusFilter(e.target.value);
                 setPage(1);
               }}
-              className="input-field"
+              className="input-field px-2"
               aria-label="Filter by status"
             >
               <option value="all">All statuses</option>
@@ -534,6 +567,23 @@ export function StudentsPage() {
                   {v}
                 </option>
               ))}
+            </select>
+          </div>
+          <div className={isAdmin ? 'lg:col-span-2' : 'lg:col-span-4'}>
+            <select
+              value={sortBy}
+              onChange={(e) => {
+                setSortBy(e.target.value as SortOption);
+                setPage(1);
+              }}
+              className="input-field"
+              aria-label="Sort by"
+            >
+              <option value="default">Sort: Default (Newest)</option>
+              <option value="name_asc">Name (A → Z)</option>
+              <option value="name_desc">Name (Z → A)</option>
+              <option value="balance_asc">Class Balance (Lowest first)</option>
+              <option value="balance_desc">Class Balance (Highest first)</option>
             </select>
           </div>
         </div>
@@ -574,11 +624,41 @@ export function StudentsPage() {
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                   <tr>
-                    <th className="px-5 py-3.5">Student</th>
+                    <th className="px-5 py-3.5">
+                      <button
+                        type="button"
+                        onClick={() => toggleSort('name')}
+                        className="inline-flex items-center gap-1 uppercase tracking-wider hover:text-navy-900 transition-colors"
+                      >
+                        <span>Student</span>
+                        {sortBy === 'name_asc' ? (
+                          <ArrowUp className="h-3.5 w-3.5 text-gold-600" />
+                        ) : sortBy === 'name_desc' ? (
+                          <ArrowDown className="h-3.5 w-3.5 text-gold-600" />
+                        ) : (
+                          <ArrowUpDown className="h-3.5 w-3.5 text-slate-400" />
+                        )}
+                      </button>
+                    </th>
                     <th className="px-4 py-3.5">Parent &amp; Timezone</th>
                     <th className="px-4 py-3.5">Coach</th>
                     <th className="px-4 py-3.5">Program &amp; Plan</th>
-                    <th className="px-4 py-3.5 text-center">Balance</th>
+                    <th className="px-4 py-3.5 text-center">
+                      <button
+                        type="button"
+                        onClick={() => toggleSort('balance')}
+                        className="inline-flex items-center gap-1 uppercase tracking-wider hover:text-navy-900 transition-colors"
+                      >
+                        <span>Balance</span>
+                        {sortBy === 'balance_asc' ? (
+                          <ArrowUp className="h-3.5 w-3.5 text-gold-600" />
+                        ) : sortBy === 'balance_desc' ? (
+                          <ArrowDown className="h-3.5 w-3.5 text-gold-600" />
+                        ) : (
+                          <ArrowUpDown className="h-3.5 w-3.5 text-slate-400" />
+                        )}
+                      </button>
+                    </th>
                     <th className="px-4 py-3.5">Status</th>
                     <th className="px-5 py-3.5 text-right">Actions</th>
                   </tr>
