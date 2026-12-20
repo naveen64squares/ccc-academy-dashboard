@@ -1,0 +1,626 @@
+import { jsPDF } from 'jspdf';
+import {
+  ATTENDANCE_STATUS_LABELS,
+  CLASS_TYPE_LABELS,
+  formatDate,
+  formatTime12Hour,
+  sanitizeWhatsAppPhone,
+} from './format';
+import type { AttendanceLog, Coach, CurrencyCode, Student } from '../types/database';
+
+export interface CompletionReportPdfParams {
+  student: Student;
+  coach?: Coach;
+  completedLogs: AttendanceLog[];
+  packageSize: number;
+  batchStartDate?: string | null;
+}
+
+export interface InvoicePdfParams {
+  student: Student;
+  coach?: Coach;
+  completedLogs: AttendanceLog[];
+  packageSize: number;
+  batchStartDate?: string | null;
+  invoiceNumber: string;
+  issueDate: string;
+  dueDate: string;
+  amount: number;
+  currency: CurrencyCode;
+  paymentDetails: string;
+  notes?: string;
+}
+
+const NAVY: [number, number, number] = [15, 23, 42];
+const GOLD: [number, number, number] = [217, 119, 6];
+const SLATE_700: [number, number, number] = [51, 65, 85];
+const SLATE_500: [number, number, number] = [100, 116, 139];
+const SLATE_200: [number, number, number] = [226, 232, 240];
+const SLATE_50: [number, number, number] = [248, 250, 252];
+const EMERALD_700: [number, number, number] = [4, 120, 87];
+const WHITE: [number, number, number] = [255, 255, 255];
+
+/**
+ * Formats currency amounts safely for standard jsPDF Helvetica font (no ₹ glyph).
+ */
+export function formatPdfCurrency(amount: number, currency: CurrencyCode): string {
+  const safeAmount = Number.isFinite(amount) ? amount : 0;
+  const formatted = safeAmount.toLocaleString('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  return `${currency} ${formatted}`;
+}
+
+function slugifyFileName(name: string): string {
+  return (
+    name
+      .trim()
+      .replace(/[^a-zA-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '') || 'Student'
+  );
+}
+
+/**
+ * Attempts to load /ccc-logo.png and recolor it pure white for the dark PDF header.
+ * Returns null gracefully if the image cannot be loaded.
+ */
+async function loadWhiteLogoDataUrl(): Promise<{ dataUrl: string; width: number; height: number } | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth || 400;
+        canvas.height = img.naturalHeight || 126;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(null);
+          return;
+        }
+        ctx.drawImage(img, 0, 0);
+        // Convert non-transparent pixels to pure white for crisp contrast on navy header
+        const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const d = imgData.data;
+        for (let i = 0; i < d.length; i += 4) {
+          if (d[i + 3] > 20) {
+            d[i] = 255;
+            d[i + 1] = 255;
+            d[i + 2] = 255;
+          }
+        }
+        ctx.putImageData(imgData, 0, 0);
+        resolve({
+          dataUrl: canvas.toDataURL('image/png'),
+          width: canvas.width,
+          height: canvas.height,
+        });
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = '/ccc-logo.png';
+  });
+}
+
+async function drawBrandedHeader(
+  doc: jsPDF,
+  docLabel: string,
+  subLabel: string,
+) {
+  const pageWidth = doc.internal.pageSize.getWidth();
+
+  // Solid dark navy banner
+  doc.setFillColor(...NAVY);
+  doc.rect(0, 0, pageWidth, 34, 'F');
+
+  // Gold accent bar along bottom of header
+  doc.setFillColor(...GOLD);
+  doc.rect(0, 34, pageWidth, 2, 'F');
+
+  const logo = await loadWhiteLogoDataUrl();
+  if (logo) {
+    const targetH = 18;
+    const targetW = (logo.width / logo.height) * targetH;
+    doc.addImage(logo.dataUrl, 'PNG', 14, 8, Math.min(targetW, 64), targetH);
+  } else {
+    doc.setTextColor(...WHITE);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(14);
+    doc.text('COIMBATORE CHESS CENTRE', 14, 16);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(203, 213, 225);
+    doc.text('coimbatorechesscentre.com', 14, 23);
+  }
+
+  // Right-side document title
+  doc.setTextColor(...WHITE);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(15);
+  doc.text(docLabel, pageWidth - 14, 16, { align: 'right' });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(251, 191, 36); // soft gold
+  doc.text(subLabel, pageWidth - 14, 23, { align: 'right' });
+
+  doc.setTextColor(...SLATE_500);
+  doc.setFontSize(8);
+  doc.text('coimbatorechesscentre.com', pageWidth - 14, 29, { align: 'right' });
+}
+
+function drawFooter(doc: jsPDF, note: string) {
+  const pageCount = doc.getNumberOfPages();
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+
+  for (let i = 1; i <= pageCount; i++) {
+    doc.setPage(i);
+    doc.setDrawColor(...SLATE_200);
+    doc.setLineWidth(0.3);
+    doc.line(14, pageHeight - 16, pageWidth - 14, pageHeight - 16);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(...SLATE_500);
+    doc.text(note, 14, pageHeight - 10);
+    doc.text(`Page ${i} of ${pageCount}`, pageWidth - 14, pageHeight - 10, { align: 'right' });
+  }
+}
+
+export async function downloadClassCompletionReportPdf({
+  student,
+  coach,
+  completedLogs,
+  packageSize,
+  batchStartDate,
+}: CompletionReportPdfParams): Promise<string> {
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const marginX = 14;
+  const contentW = pageWidth - marginX * 2;
+
+  const coachDisplay = coach
+    ? `${coach.title ? coach.title + ' ' : ''}${coach.name}`
+    : 'Unassigned';
+
+  const generatedOn = new Date().toISOString().slice(0, 10);
+
+  await drawBrandedHeader(
+    doc,
+    'CLASS COMPLETION REPORT',
+    `Generated ${formatDate(generatedOn)}`,
+  );
+
+  let y = 44;
+
+  // Student & Package Summary Box
+  doc.setFillColor(...SLATE_50);
+  doc.setDrawColor(...SLATE_200);
+  doc.roundedRect(marginX, y, contentW, 34, 2, 2, 'FD');
+
+  const col1X = marginX + 5;
+  const col2X = marginX + contentW / 2 + 3;
+
+  const drawMeta = (x: number, rowY: number, label: string, value: string) => {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7);
+    doc.setTextColor(...SLATE_500);
+    doc.text(label.toUpperCase(), x, rowY);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.5);
+    doc.setTextColor(...NAVY);
+    doc.text(value, x, rowY + 4.5);
+  };
+
+  drawMeta(
+    col1X,
+    y + 7,
+    'Student Name',
+    student.student_code ? `${student.full_name} (${student.student_code})` : student.full_name,
+  );
+  drawMeta(col2X, y + 7, 'Assigned Coach', coachDisplay);
+
+  drawMeta(
+    col1X,
+    y + 19,
+    'Program / Fee Plan',
+    `${CLASS_TYPE_LABELS[student.class_type]} · ${student.fee_plan}`,
+  );
+  drawMeta(
+    col2X,
+    y + 19,
+    'Batch Start / Package',
+    `${batchStartDate ? formatDate(batchStartDate) : 'Not set'}  |  ${packageSize} Classes`,
+  );
+
+  y += 42;
+
+  // Quick Progress Strip
+  doc.setFillColor(...NAVY);
+  doc.roundedRect(marginX, y, contentW, 13, 2, 2, 'F');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(...WHITE);
+  doc.text(
+    `Completed Classes: ${completedLogs.length} / ${packageSize}`,
+    marginX + 5,
+    y + 8.3,
+  );
+
+  const dateRangeText =
+    completedLogs.length > 0
+      ? `${formatDate(completedLogs[0].session_date)}  to  ${formatDate(
+          completedLogs[completedLogs.length - 1].session_date,
+        )}`
+      : 'No completed sessions found in range';
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(251, 191, 36);
+  doc.text(dateRangeText, pageWidth - marginX - 5, y + 8.3, { align: 'right' });
+
+  y += 20;
+
+  // Table Header
+  const colIdxW = 12;
+  const colDateW = 34;
+  const colTimeW = 26;
+  const colStatusW = 28;
+  const colNotesW = contentW - (colIdxW + colDateW + colTimeW + colStatusW);
+
+  const drawTableHeader = (topY: number) => {
+    doc.setFillColor(241, 245, 249);
+    doc.setDrawColor(...SLATE_200);
+    doc.rect(marginX, topY, contentW, 8.5, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(...SLATE_500);
+    doc.text('#', marginX + 3, topY + 5.6);
+    doc.text('SESSION DATE', marginX + colIdxW + 2, topY + 5.6);
+    doc.text('TIME', marginX + colIdxW + colDateW + 2, topY + 5.6);
+    doc.text('STATUS', marginX + colIdxW + colDateW + colTimeW + 2, topY + 5.6);
+    doc.text('NOTES', marginX + colIdxW + colDateW + colTimeW + colStatusW + 2, topY + 5.6);
+  };
+
+  drawTableHeader(y);
+  y += 8.5;
+
+  if (completedLogs.length === 0) {
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(9);
+    doc.setTextColor(...SLATE_500);
+    doc.text(
+      'No completed (Present) attendance logs found for the selected start date.',
+      marginX + 4,
+      y + 9,
+    );
+    y += 16;
+  } else {
+    completedLogs.forEach((log, idx) => {
+      const noteText = (log.notes ?? '').trim() || '—';
+      const wrappedNote = doc.splitTextToSize(noteText, colNotesW - 4) as string[];
+      const rowH = Math.max(8, wrappedNote.length * 4.5 + 3.5);
+
+      if (y + rowH > pageHeight - 28) {
+        doc.addPage();
+        y = 18;
+        drawTableHeader(y);
+        y += 8.5;
+      }
+
+      if (idx % 2 === 1) {
+        doc.setFillColor(...SLATE_50);
+        doc.rect(marginX, y, contentW, rowH, 'F');
+      }
+
+      doc.setDrawColor(...SLATE_200);
+      doc.setLineWidth(0.2);
+      doc.line(marginX, y + rowH, marginX + contentW, y + rowH);
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.5);
+      doc.setTextColor(...SLATE_500);
+      doc.text(String(idx + 1), marginX + 3, y + 5.5);
+
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(...NAVY);
+      doc.text(formatDate(log.session_date), marginX + colIdxW + 2, y + 5.5);
+
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(...SLATE_700);
+      doc.text(formatTime12Hour(log.session_time), marginX + colIdxW + colDateW + 2, y + 5.5);
+
+      doc.setTextColor(...EMERALD_700);
+      doc.setFont('helvetica', 'bold');
+      doc.text(
+        ATTENDANCE_STATUS_LABELS[log.status] ?? 'Present',
+        marginX + colIdxW + colDateW + colTimeW + 2,
+        y + 5.5,
+      );
+
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(...SLATE_700);
+      doc.text(wrappedNote, marginX + colIdxW + colDateW + colTimeW + colStatusW + 2, y + 5.5);
+
+      y += rowH;
+    });
+  }
+
+  // Bottom Status Note
+  if (y + 24 > pageHeight - 20) {
+    doc.addPage();
+    y = 20;
+  }
+  y += 10;
+  doc.setFillColor(254, 243, 199); // amber-100
+  doc.setDrawColor(245, 158, 11);
+  doc.roundedRect(marginX, y, contentW, 14, 2, 2, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(146, 64, 14);
+  const statusMsg =
+    completedLogs.length >= packageSize
+      ? `Package of ${packageSize} classes is complete. Please renew to continue uninterrupted coaching sessions.`
+      : `${completedLogs.length} of ${packageSize} classes completed. Current remaining balance: ${student.balance_classes} classes.`;
+  doc.text(statusMsg, marginX + 5, y + 8.5);
+
+  drawFooter(
+    doc,
+    'Coimbatore Chess Centre · coimbatorechesscentre.com · Official Class Completion Report',
+  );
+
+  const fileName = `CCC_Completion_Report_${slugifyFileName(student.full_name)}_${generatedOn}.pdf`;
+  doc.save(fileName);
+  return fileName;
+}
+
+export async function downloadInvoicePdf({
+  student,
+  coach,
+  completedLogs,
+  packageSize,
+  batchStartDate,
+  invoiceNumber,
+  issueDate,
+  dueDate,
+  amount,
+  currency,
+  paymentDetails,
+  notes,
+}: InvoicePdfParams): Promise<string> {
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const marginX = 14;
+  const contentW = pageWidth - marginX * 2;
+
+  await drawBrandedHeader(doc, 'INVOICE', invoiceNumber);
+
+  let y = 46;
+
+  // Billed To & Invoice Details two-column layout
+  const halfW = (contentW - 6) / 2;
+
+  doc.setFillColor(...SLATE_50);
+  doc.setDrawColor(...SLATE_200);
+  doc.roundedRect(marginX, y, halfW, 38, 2, 2, 'FD');
+  doc.roundedRect(marginX + halfW + 6, y, halfW, 38, 2, 2, 'FD');
+
+  // Left: Billed To
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.5);
+  doc.setTextColor(...SLATE_500);
+  doc.text('BILLED TO', marginX + 5, y + 7);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.setTextColor(...NAVY);
+  doc.text(student.full_name, marginX + 5, y + 13.5);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(...SLATE_700);
+  let leftY = y + 19.5;
+  if (student.parent_name) {
+    doc.text(`Parent: ${student.parent_name}`, marginX + 5, leftY);
+    leftY += 4.8;
+  }
+  const phoneDisplay = student.parent_whatsapp || student.parent_phone || student.phone;
+  if (phoneDisplay) {
+    doc.text(`WhatsApp / Phone: ${phoneDisplay}`, marginX + 5, leftY);
+    leftY += 4.8;
+  }
+  const emailDisplay = student.parent_email || student.email;
+  if (emailDisplay) {
+    doc.text(`Email: ${emailDisplay}`, marginX + 5, leftY);
+  }
+
+  // Right: Invoice Metadata
+  const rx = marginX + halfW + 11;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.5);
+  doc.setTextColor(...SLATE_500);
+  doc.text('INVOICE DETAILS', rx, y + 7);
+
+  const drawKv = (rowY: number, k: string, v: string, valueBold = false) => {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(...SLATE_500);
+    doc.text(k, rx, rowY);
+
+    doc.setFont('helvetica', valueBold ? 'bold' : 'normal');
+    doc.setTextColor(...NAVY);
+    doc.text(v, marginX + contentW - 5, rowY, { align: 'right' });
+  };
+
+  drawKv(y + 14, 'Invoice Number:', invoiceNumber, true);
+  drawKv(y + 20, 'Issue Date:', formatDate(issueDate));
+  drawKv(y + 26, 'Due Date:', formatDate(dueDate), true);
+  drawKv(y + 32, 'Currency:', currency);
+
+  y += 48;
+
+  // Itemized Fee Table
+  doc.setFillColor(...NAVY);
+  doc.rect(marginX, y, contentW, 9.5, 'F');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(...WHITE);
+  doc.text('DESCRIPTION', marginX + 4, y + 6.2);
+  doc.text('QTY', marginX + contentW - 52, y + 6.2, { align: 'right' });
+  doc.text('AMOUNT', marginX + contentW - 4, y + 6.2, { align: 'right' });
+
+  y += 9.5;
+
+  const coachDisplay = coach
+    ? `${coach.title ? coach.title + ' ' : ''}${coach.name}`
+    : 'Academy Coach';
+  const descTitle = `${CLASS_TYPE_LABELS[student.class_type]} — ${student.fee_plan} (${packageSize} Classes)`;
+  const descLines: string[] = [
+    `Student: ${student.full_name}  |  Coach: ${coachDisplay}`,
+  ];
+  if (batchStartDate) {
+    descLines.push(`Batch Start Date: ${formatDate(batchStartDate)}`);
+  }
+  if (completedLogs.length > 0) {
+    descLines.push(
+      `Previous Cycle Completed: ${completedLogs.length} classes (${formatDate(
+        completedLogs[0].session_date,
+      )} to ${formatDate(completedLogs[completedLogs.length - 1].session_date)})`,
+    );
+  }
+
+  const rowH = 12 + descLines.length * 4.8;
+  doc.setFillColor(...WHITE);
+  doc.setDrawColor(...SLATE_200);
+  doc.rect(marginX, y, contentW, rowH, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(...NAVY);
+  doc.text(descTitle, marginX + 4, y + 7);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(...SLATE_500);
+  descLines.forEach((line, i) => {
+    doc.text(line, marginX + 4, y + 12.5 + i * 4.8);
+  });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.setTextColor(...NAVY);
+  doc.text('1', marginX + contentW - 52, y + 7, { align: 'right' });
+
+  doc.setFont('helvetica', 'bold');
+  doc.text(formatPdfCurrency(amount, currency), marginX + contentW - 4, y + 7, {
+    align: 'right',
+  });
+
+  y += rowH + 6;
+
+  // Total Box
+  const totalBoxW = 78;
+  const totalBoxX = marginX + contentW - totalBoxW;
+  doc.setFillColor(...NAVY);
+  doc.roundedRect(totalBoxX, y, totalBoxW, 14, 2, 2, 'F');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(251, 191, 36);
+  doc.text('TOTAL DUE', totalBoxX + 5, y + 8.8);
+
+  doc.setFontSize(12);
+  doc.setTextColor(...WHITE);
+  doc.text(formatPdfCurrency(amount, currency), totalBoxX + totalBoxW - 5, y + 9, {
+    align: 'right',
+  });
+
+  y += 26;
+
+  // Payment Details Card
+  const payLines = doc.splitTextToSize(paymentDetails.trim(), contentW - 10) as string[];
+  const payCardH = Math.max(22, payLines.length * 5 + 13);
+  doc.setFillColor(...SLATE_50);
+  doc.setDrawColor(...SLATE_200);
+  doc.roundedRect(marginX, y, contentW, payCardH, 2, 2, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(...GOLD);
+  doc.text('PAYMENT DETAILS', marginX + 5, y + 7);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(...SLATE_700);
+  doc.text(payLines, marginX + 5, y + 13);
+
+  y += payCardH + 8;
+
+  if (notes && notes.trim()) {
+    const noteLines = doc.splitTextToSize(notes.trim(), contentW - 10) as string[];
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(...SLATE_500);
+    doc.text('NOTES', marginX + 2, y);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(...SLATE_700);
+    doc.text(noteLines, marginX + 2, y + 5);
+  }
+
+  drawFooter(
+    doc,
+    'Thank you for training with Coimbatore Chess Centre! · coimbatorechesscentre.com',
+  );
+
+  const fileName = `CCC_Invoice_${slugifyFileName(invoiceNumber)}_${slugifyFileName(student.full_name)}.pdf`;
+  doc.save(fileName);
+  return fileName;
+}
+
+export function buildCompletionWhatsAppUrl(params: {
+  phone: string;
+  studentName: string;
+  coachName: string;
+  packageSize: number;
+  completedLogs: AttendanceLog[];
+  invoiceNumber: string;
+  amount: number;
+  currency: CurrencyCode;
+  dueDate: string;
+}): string {
+  const digits = sanitizeWhatsAppPhone(params.phone);
+  const fullDigits = digits.length === 10 ? `91${digits}` : digits;
+
+  const datesList =
+    params.completedLogs.length > 0
+      ? params.completedLogs
+          .map((log, i) => {
+            const timePart = log.session_time ? ` (${formatTime12Hour(log.session_time)})` : '';
+            return `${i + 1}. ${formatDate(log.session_date)}${timePart}`;
+          })
+          .join('\n')
+      : '(No completed dates logged yet)';
+
+  const text =
+    `Hello from *Coimbatore Chess Centre*!\n\n` +
+    `Here is the *Class Completion Report* for *${params.studentName}* (Coach: ${params.coachName}):\n` +
+    `Package: *${params.packageSize} classes* (${params.completedLogs.length} completed)\n\n` +
+    `*Completed Class Dates:*\n${datesList}\n\n` +
+    `*Renewal Invoice:* ${params.invoiceNumber}\n` +
+    `*Amount Due:* ${params.currency} ${params.amount.toLocaleString('en-IN')}\n` +
+    `*Due Date:* ${formatDate(params.dueDate)}\n\n` +
+    `Please find the detailed Class Completion Report and Invoice PDFs attached. Let us know once the payment is completed so we can schedule the next batch smoothly.\n\n` +
+    `Thank you!\nCoimbatore Chess Centre · coimbatorechesscentre.com`;
+
+  return `https://wa.me/${fullDigits}?text=${encodeURIComponent(text)}`;
+}

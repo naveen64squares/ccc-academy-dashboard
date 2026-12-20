@@ -321,6 +321,12 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         parent_name: student.parent_name?.trim() || null,
         parent_email: student.parent_email?.trim() || null,
         parent_phone: student.parent_phone?.trim() || null,
+        parent_whatsapp: student.parent_whatsapp?.trim() || null,
+        batch_start_date: student.batch_start_date?.trim() || null,
+        package_size:
+          student.package_size && Number.isFinite(Number(student.package_size)) && Number(student.package_size) > 0
+            ? Math.round(Number(student.package_size))
+            : 8,
         country: student.country.trim() || 'India',
         timezone: student.timezone || 'Asia/Kolkata',
         currency: student.currency || 'INR',
@@ -374,6 +380,23 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
           typeof payload.parent_phone === 'string' && payload.parent_phone.trim()
             ? payload.parent_phone.trim()
             : null;
+      }
+      if ('parent_whatsapp' in payload) {
+        payload.parent_whatsapp =
+          typeof payload.parent_whatsapp === 'string' && payload.parent_whatsapp.trim()
+            ? payload.parent_whatsapp.trim()
+            : null;
+      }
+      if ('batch_start_date' in payload) {
+        payload.batch_start_date =
+          typeof payload.batch_start_date === 'string' && payload.batch_start_date.trim()
+            ? payload.batch_start_date.trim()
+            : null;
+      }
+      if ('package_size' in payload) {
+        const parsedPkg = Number(payload.package_size);
+        payload.package_size =
+          Number.isFinite(parsedPkg) && parsedPkg > 0 ? Math.round(parsedPkg) : 8;
       }
       if ('parent_name' in payload) {
         payload.parent_name =

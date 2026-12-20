@@ -5,6 +5,7 @@ import {
   CalendarClock,
   CheckCircle2,
   ExternalLink,
+  FileText,
   Globe2,
   Mail,
   MessageCircle,
@@ -41,8 +42,10 @@ interface StudentDrawerProps {
   attendance: AttendanceLog[];
   homework: HomeworkSubmission[];
   isAdmin: boolean;
+  canEdit?: boolean;
   onClose: () => void;
   onEditStudent?: (student: Student) => void;
+  onOpenReportInvoice?: (student: Student) => void;
   onStatusChange: (studentId: string, status: StudentStatus) => void;
   onAdjustBalance: (studentId: string, delta: number) => void;
 }
@@ -54,8 +57,10 @@ export function StudentDrawer({
   attendance,
   homework,
   isAdmin,
+  canEdit,
   onClose,
   onEditStudent,
+  onOpenReportInvoice,
   onStatusChange,
   onAdjustBalance,
 }: StudentDrawerProps) {
@@ -80,9 +85,10 @@ export function StudentDrawer({
   const isUrgent = student.balance_classes <= 0;
   const isLow = student.balance_classes > 0 && student.balance_classes <= 2;
 
-  const waUrl = student.parent_phone
+  const waContact = student.parent_whatsapp || student.parent_phone;
+  const waUrl = waContact
     ? buildWhatsAppReminderUrl(
-        student.parent_phone,
+        waContact,
         student.full_name,
         student.balance_classes,
         student.fee_plan,
@@ -127,7 +133,17 @@ export function StudentDrawer({
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            {isAdmin && onEditStudent && (
+            {onOpenReportInvoice && (isAdmin || canEdit) && (
+              <button
+                type="button"
+                onClick={() => onOpenReportInvoice(student)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-white/20"
+              >
+                <FileText className="h-3.5 w-3.5" />
+                Report &amp; Invoice
+              </button>
+            )}
+            {(isAdmin || canEdit) && onEditStudent && (
               <button
                 type="button"
                 onClick={() => onEditStudent(student)}
@@ -244,6 +260,12 @@ export function StudentDrawer({
                 <Phone className="h-3.5 w-3.5 text-slate-400" />
                 {student.parent_phone || '—'}
               </p>
+              {student.parent_whatsapp && (
+                <p className="flex items-center gap-1.5 text-emerald-700 font-medium">
+                  <MessageCircle className="h-3.5 w-3.5 text-emerald-600" />
+                  WA: {student.parent_whatsapp}
+                </p>
+              )}
               <p className="flex items-center gap-1.5 text-slate-600 truncate">
                 <Mail className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                 {student.parent_email || student.email || '—'}
@@ -262,6 +284,14 @@ export function StudentDrawer({
                 {coach ? `${coach.title ? coach.title + ' ' : ''}${coach.name}` : 'Unassigned'}
               </p>
               <p className="text-slate-600">{CLASS_TYPE_LABELS[student.class_type]}</p>
+              <p className="text-slate-500">
+                Package: <strong className="text-navy-900">{student.package_size ?? 8} classes</strong>
+                {student.batch_start_date ? (
+                  <>
+                    {' '}· Started <strong className="text-navy-900">{formatDate(student.batch_start_date)}</strong>
+                  </>
+                ) : null}
+              </p>
               {batch && (
                 <p className="flex items-center gap-1.5 text-slate-600">
                   <CalendarClock className="h-3.5 w-3.5 text-gold-600 shrink-0" />

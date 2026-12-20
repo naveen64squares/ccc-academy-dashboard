@@ -162,6 +162,9 @@ create table if not exists public.students (
   parent_name text,
   parent_email text,
   parent_phone text,
+  parent_whatsapp text,
+  batch_start_date date,
+  package_size integer not null default 8 check (package_size > 0),
   country text not null default 'India',
   timezone text not null default 'Asia/Kolkata',
   currency public.currency_code not null default 'INR',
@@ -578,6 +581,11 @@ create policy "students_admin_all" on public.students
 drop policy if exists "students_coach_select_assigned" on public.students;
 create policy "students_coach_select_assigned" on public.students
   for select using (assigned_coach_id = public.current_coach_id());
+
+drop policy if exists "students_coach_update_assigned" on public.students;
+create policy "students_coach_update_assigned" on public.students
+  for update using (assigned_coach_id = public.current_coach_id())
+  with check (assigned_coach_id = public.current_coach_id());
 
 drop policy if exists "students_self_select" on public.students;
 create policy "students_self_select" on public.students
