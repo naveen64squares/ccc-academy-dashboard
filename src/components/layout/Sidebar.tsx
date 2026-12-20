@@ -43,7 +43,7 @@ export function Sidebar({ open, onClose }: SidebarProps) {
   const navItems = getAllowedNavItems(user.role);
 
   const sidebarContent = (
-    <div className="flex h-full flex-col bg-navy-950 text-slate-200">
+    <div className="flex h-full flex-col bg-black text-slate-200">
       <div className="flex items-center justify-between border-b border-white/10 px-5 py-5">
         <BrandMark dark />
         <button
@@ -123,7 +123,7 @@ export function Sidebar({ open, onClose }: SidebarProps) {
   return (
     <>
       {/* Desktop sidebar */}
-      <aside className="hidden w-64 shrink-0 border-r border-slate-800/80 lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:flex lg:flex-col">
+      <aside className="hidden w-64 shrink-0 border-r border-white/10 bg-black lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:flex lg:flex-col">
         {sidebarContent}
       </aside>
 

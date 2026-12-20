@@ -140,7 +140,7 @@ export function LoginPage() {
   return (
     <div className="min-h-screen bg-[#f4f6f9] grid lg:grid-cols-12">
       {/* Left Brand Showcase */}
-      <div className="relative hidden lg:flex lg:col-span-5 flex-col justify-between bg-navy-950 p-10 text-white overflow-hidden">
+      <div className="relative hidden lg:flex lg:col-span-5 flex-col justify-between bg-black p-10 text-white overflow-hidden">
         <div
           className="pointer-events-none absolute inset-0 opacity-[0.04]"
           style={{
