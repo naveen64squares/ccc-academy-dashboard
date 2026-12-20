@@ -88,6 +88,7 @@ export function ReportInvoiceModal({ student, coach, onClose }: ReportInvoiceMod
   const [dueDate, setDueDate] = useState(addDays(todayStr, 7));
   const [currency, setCurrency] = useState<CurrencyCode>('INR');
   const [amount, setAmount] = useState('0');
+  const [discountPercent, setDiscountPercent] = useState('0');
   const [paymentDetails, setPaymentDetails] = useState(DEFAULT_PAYMENT_DETAILS);
   const [invoiceNotes, setInvoiceNotes] = useState(DEFAULT_INVOICE_NOTES);
   const [whatsappNumber, setWhatsappNumber] = useState('');
@@ -124,6 +125,7 @@ export function ReportInvoiceModal({ student, coach, onClose }: ReportInvoiceMod
         : CLASS_TYPE_PRICING[student.class_type].defaultInr;
 
     setAmount(String(defaultAmount));
+    setDiscountPercent('0');
     setPaymentDetails(DEFAULT_PAYMENT_DETAILS);
     setInvoiceNotes(DEFAULT_INVOICE_NOTES);
     setWhatsappNumber(student.parent_phone || student.phone || '');
@@ -198,7 +200,20 @@ export function ReportInvoiceModal({ student, coach, onClose }: ReportInvoiceMod
     ? `${coach.title ? coach.title + ' ' : ''}${coach.name}`
     : 'Unassigned';
 
-  const parsedAmount = Number(amount) || 0;
+  const parsedAmount = Math.max(0, Number(amount) || 0);
+  const rawDiscount = Number(discountPercent);
+  const safeDiscountPercent = Number.isFinite(rawDiscount)
+    ? Math.min(100, Math.max(0, rawDiscount))
+    : 0;
+  const discountAmount = Number(((parsedAmount * safeDiscountPercent) / 100).toFixed(2));
+  const finalTotalDue = Math.max(0, Number((parsedAmount - discountAmount).toFixed(2)));
+
+  const fmtAmt = (val: number) =>
+    `${currency} ${val.toLocaleString('en-IN', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+
   const cleanWaDigits = whatsappNumber.replace(/[^\d]/g, '');
   const waUrl = cleanWaDigits
     ? buildCompletionWhatsAppUrl({
@@ -208,7 +223,10 @@ export function ReportInvoiceModal({ student, coach, onClose }: ReportInvoiceMod
         packageSize: Math.max(1, Number(packageSize) || 8),
         completedLogs: effectiveLogs,
         invoiceNumber: invoiceNumber.trim() || generateInvoiceNumber(student),
-        amount: parsedAmount,
+        amount: finalTotalDue,
+        subtotal: parsedAmount,
+        discountPercent: safeDiscountPercent,
+        discountAmount,
         currency,
         dueDate,
       })
@@ -247,6 +265,7 @@ export function ReportInvoiceModal({ student, coach, onClose }: ReportInvoiceMod
         issueDate,
         dueDate,
         amount: parsedAmount,
+        discountPercent: safeDiscountPercent,
         currency,
         paymentDetails,
         notes: invoiceNotes,
@@ -446,6 +465,22 @@ export function ReportInvoiceModal({ student, coach, onClose }: ReportInvoiceMod
               />
             </div>
             <div>
+              <label htmlFor="ri-discount" className="label-text">
+                Discount (%)
+              </label>
+              <input
+                id="ri-discount"
+                type="number"
+                min="0"
+                max="100"
+                step="any"
+                value={discountPercent}
+                onChange={(e) => setDiscountPercent(e.target.value)}
+                placeholder="0"
+                className="input-field py-1.5 text-xs"
+              />
+            </div>
+            <div>
               <label htmlFor="ri-currency" className="label-text">
                 Currency
               </label>
@@ -462,7 +497,7 @@ export function ReportInvoiceModal({ student, coach, onClose }: ReportInvoiceMod
                 ))}
               </select>
             </div>
-            <div>
+            <div className="sm:col-span-3">
               <label htmlFor="ri-whatsapp" className="label-text">
                 Parent Phone / WhatsApp
               </label>
@@ -475,6 +510,19 @@ export function ReportInvoiceModal({ student, coach, onClose }: ReportInvoiceMod
                 className="input-field py-1.5 text-xs"
               />
             </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-xs">
+            <span className="text-slate-600">
+              Subtotal: <strong className="text-navy-900">{fmtAmt(parsedAmount)}</strong>
+            </span>
+            <span className={safeDiscountPercent > 0 ? 'text-emerald-700 font-medium' : 'text-slate-400'}>
+              Discount ({safeDiscountPercent}%):{' '}
+              <strong>-{fmtAmt(discountAmount)}</strong>
+            </span>
+            <span className="text-navy-900 font-bold">
+              Final Total Due: <span className="text-gold-700">{fmtAmt(finalTotalDue)}</span>
+            </span>
           </div>
 
           <div>

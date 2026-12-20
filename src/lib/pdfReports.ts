@@ -26,6 +26,7 @@ export interface InvoicePdfParams {
   issueDate: string;
   dueDate: string;
   amount: number;
+  discountPercent?: number;
   currency: CurrencyCode;
   paymentDetails: string;
   notes?: string;
@@ -392,6 +393,7 @@ export async function downloadInvoicePdf({
   issueDate,
   dueDate,
   amount,
+  discountPercent = 0,
   currency,
   paymentDetails,
   notes,
@@ -527,24 +529,58 @@ export async function downloadInvoicePdf({
 
   y += rowH + 6;
 
-  // Total Box
-  const totalBoxW = 78;
+  const safeAmount = Math.max(0, Number(amount) || 0);
+  const safeDiscountPercent = Number.isFinite(Number(discountPercent))
+    ? Math.min(100, Math.max(0, Number(discountPercent)))
+    : 0;
+  const discountAmount = Number(((safeAmount * safeDiscountPercent) / 100).toFixed(2));
+  const totalDue = Math.max(0, Number((safeAmount - discountAmount).toFixed(2)));
+
+  // Total Box (with optional Subtotal / Discount breakdown when discountPercent > 0)
+  const totalBoxW = 86;
   const totalBoxX = marginX + contentW - totalBoxW;
+
+  if (safeDiscountPercent > 0) {
+    doc.setFillColor(...SLATE_50);
+    doc.setDrawColor(...SLATE_200);
+    doc.roundedRect(totalBoxX, y, totalBoxW, 17, 2, 2, 'FD');
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(...SLATE_500);
+    doc.text('Subtotal', totalBoxX + 5, y + 6.5);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(...NAVY);
+    doc.text(formatPdfCurrency(safeAmount, currency), totalBoxX + totalBoxW - 5, y + 6.5, {
+      align: 'right',
+    });
+
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(...EMERALD_700);
+    doc.text(`Discount (${safeDiscountPercent}%)`, totalBoxX + 5, y + 12.8);
+    doc.setFont('helvetica', 'bold');
+    doc.text(`-${formatPdfCurrency(discountAmount, currency)}`, totalBoxX + totalBoxW - 5, y + 12.8, {
+      align: 'right',
+    });
+
+    y += 19;
+  }
+
   doc.setFillColor(...NAVY);
   doc.roundedRect(totalBoxX, y, totalBoxW, 14, 2, 2, 'F');
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
   doc.setTextColor(251, 191, 36);
-  doc.text('TOTAL DUE', totalBoxX + 5, y + 8.8);
+  doc.text(safeDiscountPercent > 0 ? 'BALANCE DUE' : 'TOTAL DUE', totalBoxX + 5, y + 8.8);
 
-  doc.setFontSize(12);
+  doc.setFontSize(11.5);
   doc.setTextColor(...WHITE);
-  doc.text(formatPdfCurrency(amount, currency), totalBoxX + totalBoxW - 5, y + 9, {
+  doc.text(formatPdfCurrency(totalDue, currency), totalBoxX + totalBoxW - 5, y + 9, {
     align: 'right',
   });
 
-  y += 26;
+  y += 24;
 
   const pageHeight = doc.internal.pageSize.getHeight();
   const bottomLimit = pageHeight - 22;
@@ -700,6 +736,9 @@ export function buildCompletionWhatsAppUrl(params: {
   completedLogs: AttendanceLog[];
   invoiceNumber: string;
   amount: number;
+  subtotal?: number;
+  discountPercent?: number;
+  discountAmount?: number;
   currency: CurrencyCode;
   dueDate: string;
 }): string {
@@ -716,13 +755,20 @@ export function buildCompletionWhatsAppUrl(params: {
           .join('\n')
       : '(No completed dates logged yet)';
 
+  const hasDiscount = (params.discountPercent ?? 0) > 0;
+  const feeLines = hasDiscount
+    ? `*Subtotal:* ${params.currency} ${(params.subtotal ?? params.amount).toLocaleString('en-IN')}\n` +
+      `*Discount (${params.discountPercent}%):* -${params.currency} ${(params.discountAmount ?? 0).toLocaleString('en-IN')}\n` +
+      `*Total Due:* ${params.currency} ${params.amount.toLocaleString('en-IN')}\n`
+    : `*Amount Due:* ${params.currency} ${params.amount.toLocaleString('en-IN')}\n`;
+
   const text =
     `Hello from *Coimbatore Chess Centre*!\n\n` +
     `Here is the *Class Completion Report* for *${params.studentName}* (Coach: ${params.coachName}):\n` +
     `Package: *${params.packageSize} classes* (${params.completedLogs.length} completed)\n\n` +
     `*Completed Class Dates:*\n${datesList}\n\n` +
     `*Renewal Invoice:* ${params.invoiceNumber}\n` +
-    `*Amount Due:* ${params.currency} ${params.amount.toLocaleString('en-IN')}\n` +
+    feeLines +
     `*Due Date:* ${formatDate(params.dueDate)}\n\n` +
     `Please find the detailed Class Completion Report and Invoice PDFs attached. Let us know once the payment is completed so we can schedule the next batch smoothly.\n\n` +
     `Thank you!\nCoimbatore Chess Centre · coimbatorechesscentre.com`;
