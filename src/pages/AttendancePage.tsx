@@ -9,6 +9,7 @@ import {
   Pencil,
   Save,
   Sun,
+  Trash2,
   Wallet,
 } from 'lucide-react';
 import { Modal } from '../components/Modal';
@@ -66,6 +67,7 @@ export function AttendancePage() {
     batches,
     logBulkAttendance,
     updateAttendanceLog,
+    deleteAttendanceLog,
   } = useAcademyData();
 
   const isAdmin = user?.role === 'master_admin';
@@ -93,12 +95,21 @@ export function AttendancePage() {
   const [toast, setToast] = useState<string | null>(null);
   const [errorToast, setErrorToast] = useState<string | null>(null);
 
-  // Admin Edit Attendance modal state
+  // Admin Edit Class Log modal state
   const [editingLog, setEditingLog] = useState<AttendanceLog | null>(null);
+  const [editDate, setEditDate] = useState('');
+  const [editBatchId, setEditBatchId] = useState<string>('');
+  const [editCoachId, setEditCoachId] = useState<string>('');
   const [editStatus, setEditStatus] = useState<AttendanceStatus>('present');
+  const [editDeducted, setEditDeducted] = useState<string>('1');
   const [editNotes, setEditNotes] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
+
+  // Admin Delete Class Log confirmation state
+  const [deletingLog, setDeletingLog] = useState<AttendanceLog | null>(null);
+  const [deletingInFlight, setDeletingInFlight] = useState(false);
+  const [deleteLogError, setDeleteLogError] = useState<string | null>(null);
 
   // Enforce today-only date when switching to Coach role
   useEffect(() => {
@@ -211,8 +222,13 @@ export function AttendancePage() {
   };
 
   const openEditModal = (log: AttendanceLog) => {
+    if (!isAdmin) return;
     setEditingLog(log);
+    setEditDate(log.session_date);
+    setEditBatchId(log.batch_id ?? '');
+    setEditCoachId(log.coach_id ?? '');
     setEditStatus(log.status);
+    setEditDeducted(String(log.classes_deducted));
     setEditNotes(log.notes ?? '');
     setEditError(null);
   };
@@ -222,7 +238,15 @@ export function AttendancePage() {
     if (!editingLog || !isAdmin) return;
     setSavingEdit(true);
     setEditError(null);
-    const { error } = await updateAttendanceLog(editingLog.id, editStatus, editNotes);
+    const parsedDeducted = Math.max(0, Number(editDeducted) || 0);
+    const { error } = await updateAttendanceLog(editingLog.id, {
+      session_date: editDate,
+      batch_id: editBatchId || null,
+      coach_id: editCoachId || null,
+      status: editStatus,
+      classes_deducted: parsedDeducted,
+      notes: editNotes,
+    });
     setSavingEdit(false);
 
     if (error) {
@@ -233,15 +257,32 @@ export function AttendancePage() {
     const stu = students.find((s) => s.id === editingLog.student_id);
     setEditingLog(null);
     setToast(
-      `Updated attendance for ${stu?.full_name ?? 'student'} on ${formatDate(editingLog.session_date)}.`,
+      `Updated class log for ${stu?.full_name ?? 'student'} on ${formatDate(editDate)}.`,
     );
     setTimeout(() => setToast(null), 4000);
   };
 
-  const jumpToDateOnSheet = (date: string) => {
-    if (!isAdmin && date < todayStr) return;
-    setSessionDate(date);
-    setActiveTab('sheet');
+  const handleConfirmDeleteLog = async () => {
+    if (!deletingLog || !isAdmin) return;
+    setDeletingInFlight(true);
+    setDeleteLogError(null);
+    const { error } = await deleteAttendanceLog(deletingLog.id);
+    setDeletingInFlight(false);
+
+    if (error) {
+      setDeleteLogError(error);
+      return;
+    }
+
+    const stu = students.find((s) => s.id === deletingLog.student_id);
+    const restored = deletingLog.classes_deducted;
+    setDeletingLog(null);
+    setToast(
+      restored > 0
+        ? `Deleted log for ${stu?.full_name ?? 'student'} and restored +${restored} class to balance.`
+        : `Deleted log for ${stu?.full_name ?? 'student'}.`,
+    );
+    setTimeout(() => setToast(null), 4500);
   };
 
   const isPastDate = sessionDate < todayStr;
@@ -285,7 +326,7 @@ export function AttendancePage() {
   // Modal balance delta preview
   const editStudent = editingLog ? students.find((s) => s.id === editingLog.student_id) : null;
   const editOldDed = editingLog?.classes_deducted ?? 0;
-  const editNewDed = editStatus === 'present' ? 1 : 0;
+  const editNewDed = Math.max(0, Number(editDeducted) || 0);
   const editBalanceDelta = editOldDed - editNewDed; // positive means class restored, negative means deducted
   const editProjectedBalance = editStudent ? editStudent.balance_classes + editBalanceDelta : 0;
 
@@ -689,10 +730,14 @@ export function AttendancePage() {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => jumpToDateOnSheet(log.session_date)}
-                                className="text-[11px] font-medium text-slate-500 hover:text-navy-900 hover:underline"
+                                onClick={() => {
+                                  setDeletingLog(log);
+                                  setDeleteLogError(null);
+                                }}
+                                className="inline-flex items-center gap-1 text-xs font-medium text-slate-400 transition-colors hover:text-rose-600"
                               >
-                                Sheet
+                                <Trash2 className="h-3.5 w-3.5" />
+                                Delete
                               </button>
                             </div>
                           </td>
@@ -778,23 +823,24 @@ export function AttendancePage() {
         </div>
       )}
 
-      {/* Master Admin Edit Attendance Record Modal */}
+      {/* Master Admin Edit Class Log Modal */}
       <Modal
-        open={Boolean(editingLog)}
+        open={isAdmin && Boolean(editingLog)}
         onClose={() => {
           if (!savingEdit) {
             setEditingLog(null);
             setEditError(null);
           }
         }}
-        title="Edit Attendance Record"
+        title="Edit Class Log"
         subtitle={
           editingLog
-            ? `${editStudent?.full_name ?? 'Student'} · ${formatDate(editingLog.session_date)}`
+            ? `${editStudent?.full_name ?? 'Student'} · Originally ${formatDate(editingLog.session_date)}`
             : ''
         }
+        size="lg"
       >
-        {editingLog && (
+        {isAdmin && editingLog && (
           <form onSubmit={(e) => void handleSaveEditModal(e)} className="space-y-4">
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs flex items-center justify-between">
               <span className="text-slate-600">Class Balance Impact</span>
@@ -809,26 +855,85 @@ export function AttendancePage() {
               >
                 {editStudent ? `${editStudent.balance_classes} → ${editProjectedBalance}` : '—'}{' '}
                 {editBalanceDelta > 0
-                  ? '(+1 restored)'
+                  ? `(+${editBalanceDelta} restored)`
                   : editBalanceDelta < 0
-                    ? '(−1 deducted)'
+                    ? `(${editBalanceDelta} deducted)`
                     : '(unchanged)'}
               </span>
             </div>
 
-            <div>
-              <label className="label-text">Attendance Status</label>
-              <select
-                value={editStatus}
-                onChange={(e) => setEditStatus(e.target.value as AttendanceStatus)}
-                className="input-field"
-              >
-                {Object.entries(ATTENDANCE_STATUS_LABELS).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v} {k === 'present' ? '(−1 class)' : '(0 classes deducted)'}
-                  </option>
-                ))}
-              </select>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="label-text">Date</label>
+                <input
+                  required
+                  type="date"
+                  value={editDate}
+                  onChange={(e) => setEditDate(e.target.value)}
+                  className="input-field"
+                />
+              </div>
+              <div>
+                <label className="label-text">Batch / Program</label>
+                <select
+                  value={editBatchId}
+                  onChange={(e) => setEditBatchId(e.target.value)}
+                  className="input-field"
+                >
+                  <option value="">1-on-1 Private</option>
+                  {batches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="label-text">Coach</label>
+                <select
+                  value={editCoachId}
+                  onChange={(e) => setEditCoachId(e.target.value)}
+                  className="input-field"
+                >
+                  <option value="">Unassigned</option>
+                  {coaches.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.title ? `${c.title} ` : ''}
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="label-text">Status</label>
+                <select
+                  value={editStatus}
+                  onChange={(e) => {
+                    const next = e.target.value as AttendanceStatus;
+                    setEditStatus(next);
+                    setEditDeducted(next === 'present' ? '1' : '0');
+                  }}
+                  className="input-field"
+                >
+                  {Object.entries(ATTENDANCE_STATUS_LABELS).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="label-text">Deducted</label>
+                <input
+                  type="number"
+                  min="0"
+                  max="4"
+                  step="0.5"
+                  value={editDeducted}
+                  onChange={(e) => setEditDeducted(e.target.value)}
+                  className="input-field"
+                />
+              </div>
             </div>
 
             <div>
@@ -862,10 +967,71 @@ export function AttendancePage() {
                 Cancel
               </button>
               <button type="submit" disabled={savingEdit} className="btn-gold">
-                {savingEdit ? 'Saving…' : 'Update Record'}
+                {savingEdit ? 'Saving…' : 'Save Changes'}
               </button>
             </div>
           </form>
+        )}
+      </Modal>
+
+      {/* Master Admin Delete Class Log Confirmation Modal */}
+      <Modal
+        open={isAdmin && Boolean(deletingLog)}
+        onClose={() => {
+          if (!deletingInFlight) {
+            setDeletingLog(null);
+            setDeleteLogError(null);
+          }
+        }}
+        title="Delete Attendance Log"
+        subtitle={
+          deletingLog
+            ? `${students.find((s) => s.id === deletingLog.student_id)?.full_name ?? 'Student'} · ${formatDate(deletingLog.session_date)}`
+            : ''
+        }
+      >
+        {isAdmin && deletingLog && (
+          <div className="space-y-4 text-xs">
+            <div className="rounded-lg border border-rose-200 bg-rose-50 p-3.5 text-rose-900">
+              Permanently delete this <strong>{ATTENDANCE_STATUS_LABELS[deletingLog.status]}</strong>{' '}
+              record?
+              {deletingLog.classes_deducted > 0 && (
+                <span className="block mt-1 font-semibold text-emerald-800">
+                  +{deletingLog.classes_deducted} class will be restored to the student&apos;s balance.
+                </span>
+              )}
+            </div>
+
+            {deleteLogError && (
+              <div className="flex items-start gap-2 rounded-lg border border-rose-300 bg-rose-100 px-3 py-2 text-rose-900">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
+                <span>{deleteLogError}</span>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2.5 border-t border-slate-100 pt-3">
+              <button
+                type="button"
+                disabled={deletingInFlight}
+                onClick={() => {
+                  setDeletingLog(null);
+                  setDeleteLogError(null);
+                }}
+                className="btn-secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingInFlight}
+                onClick={() => void handleConfirmDeleteLog()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {deletingInFlight ? 'Deleting…' : 'Delete Log'}
+              </button>
+            </div>
+          </div>
         )}
       </Modal>
     </div>

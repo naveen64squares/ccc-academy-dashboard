@@ -381,10 +381,11 @@ create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_auth_user();
 
--- 5.3 Automatically adjust balance_classes on attendance insert AND update
+-- 5.3 Automatically adjust balance_classes on attendance INSERT, UPDATE, and DELETE
 -- Allows negative balance so overdue renewals are flagged automatically.
--- On UPDATE, applies only the difference (old.classes_deducted - new.classes_deducted)
--- so editing a past attendance record never double-deducts.
+-- On UPDATE, applies only the difference (new.classes_deducted - old.classes_deducted)
+-- so editing a record never double-deducts.
+-- On DELETE, restores old.classes_deducted back to the student's balance.
 create or replace function public.deduct_class_balance_on_attendance()
 returns trigger
 language plpgsql
@@ -398,20 +399,29 @@ begin
       set balance_classes = balance_classes - new.classes_deducted
       where id = new.student_id;
     end if;
+    return new;
   elsif tg_op = 'UPDATE' then
     if new.classes_deducted <> old.classes_deducted then
       update public.students
       set balance_classes = balance_classes - (new.classes_deducted - old.classes_deducted)
       where id = new.student_id;
     end if;
+    return new;
+  elsif tg_op = 'DELETE' then
+    if old.classes_deducted > 0 then
+      update public.students
+      set balance_classes = balance_classes + old.classes_deducted
+      where id = old.student_id;
+    end if;
+    return old;
   end if;
-  return new;
+  return null;
 end;
 $$;
 
 drop trigger if exists trg_attendance_deduct_balance on public.attendance_logs;
 create trigger trg_attendance_deduct_balance
-  after insert or update of classes_deducted on public.attendance_logs
+  after insert or update of classes_deducted or delete on public.attendance_logs
   for each row execute function public.deduct_class_balance_on_attendance();
 
 -- 5.4 Automatically credit balance_classes when a payment is recorded as paid
@@ -604,8 +614,8 @@ create policy "attendance_coach_select" on public.attendance_logs
     )
   );
 
--- Coaches may only insert/update attendance for today (session_date = current_date).
--- Past-date attendance can only be created or modified by Master Admins.
+-- Coaches may only SELECT assigned logs and INSERT today's attendance (session_date = current_date).
+-- UPDATE and DELETE are strictly restricted to Master Admins (via attendance_admin_all).
 drop policy if exists "attendance_coach_insert" on public.attendance_logs;
 create policy "attendance_coach_insert" on public.attendance_logs
   for insert with check (
@@ -618,15 +628,6 @@ create policy "attendance_coach_insert" on public.attendance_logs
   );
 
 drop policy if exists "attendance_coach_update" on public.attendance_logs;
-create policy "attendance_coach_update" on public.attendance_logs
-  for update using (
-    coach_id = public.current_coach_id()
-    and session_date = current_date
-  )
-  with check (
-    coach_id = public.current_coach_id()
-    and session_date = current_date
-  );
 
 drop policy if exists "attendance_student_select" on public.attendance_logs;
 create policy "attendance_student_select" on public.attendance_logs

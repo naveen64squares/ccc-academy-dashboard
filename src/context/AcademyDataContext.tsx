@@ -72,9 +72,16 @@ interface AcademyDataContextValue {
   ) => Promise<{ error: string | null }>;
   updateAttendanceLog: (
     id: string,
-    status: AttendanceLog['status'],
-    notes: string | null,
+    patch: {
+      session_date: string;
+      batch_id: string | null;
+      coach_id: string | null;
+      status: AttendanceLog['status'];
+      classes_deducted: number;
+      notes: string | null;
+    },
   ) => Promise<{ error: string | null }>;
+  deleteAttendanceLog: (id: string) => Promise<{ error: string | null }>;
   recordPayment: (
     payment: Omit<Payment, 'id' | 'created_at' | 'inr_equivalent' | 'receipt_ref'> & {
       inr_equivalent?: number;
@@ -675,13 +682,19 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
 
   const updateAttendanceLog = async (
     id: string,
-    status: AttendanceLog['status'],
-    notes: string | null,
+    patch: {
+      session_date: string;
+      batch_id: string | null;
+      coach_id: string | null;
+      status: AttendanceLog['status'];
+      classes_deducted: number;
+      notes: string | null;
+    },
   ): Promise<{ error: string | null }> => {
     const existing = attendance.find((l) => l.id === id);
     if (!existing) return { error: 'Attendance record not found.' };
 
-    const newDeducted = status === 'present' ? 1 : 0;
+    const newDeducted = Number.isFinite(patch.classes_deducted) ? patch.classes_deducted : 0;
     const delta = newDeducted - existing.classes_deducted;
     const now = new Date().toISOString();
     const actorId = user?.id ?? null;
@@ -691,9 +704,12 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
       const { error } = await client
         .from('attendance_logs')
         .update({
-          status,
+          session_date: patch.session_date,
+          batch_id: patch.batch_id || null,
+          coach_id: patch.coach_id || null,
+          status: patch.status,
           classes_deducted: newDeducted,
-          notes: notes?.trim() || null,
+          notes: patch.notes?.trim() || null,
           updated_by: actorId,
           updated_at: now,
         })
@@ -718,9 +734,12 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         l.id === id
           ? {
               ...l,
-              status,
+              session_date: patch.session_date,
+              batch_id: patch.batch_id || null,
+              coach_id: patch.coach_id || null,
+              status: patch.status,
               classes_deducted: newDeducted,
-              notes: notes?.trim() || null,
+              notes: patch.notes?.trim() || null,
               updated_by: actorId,
               updated_at: now,
             }
@@ -731,6 +750,39 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
       setStudents((prev) =>
         prev.map((s) =>
           s.id === existing.student_id ? { ...s, balance_classes: s.balance_classes - delta } : s,
+        ),
+      );
+    }
+    return { error: null };
+  };
+
+  const deleteAttendanceLog = async (id: string): Promise<{ error: string | null }> => {
+    const existing = attendance.find((l) => l.id === id);
+    if (!existing) return { error: 'Attendance record not found.' };
+
+    const client = supabase;
+    if (isLiveMode && client) {
+      const { error } = await client.from('attendance_logs').delete().eq('id', id);
+      if (error) {
+        console.error('[Supabase] Failed to delete attendance record:', error);
+        return { error: error.message };
+      }
+      const [attRes, stuRes] = await Promise.all([
+        client.from('attendance_logs').select('*').order('session_date', { ascending: false }),
+        client.from('students').select('*').order('created_at', { ascending: false }),
+      ]);
+      if (attRes.data) setAttendance(attRes.data as AttendanceLog[]);
+      if (stuRes.data) setStudents(stuRes.data as Student[]);
+      return { error: null };
+    }
+
+    setAttendance((prev) => prev.filter((l) => l.id !== id));
+    if (existing.classes_deducted !== 0) {
+      setStudents((prev) =>
+        prev.map((s) =>
+          s.id === existing.student_id
+            ? { ...s, balance_classes: s.balance_classes + existing.classes_deducted }
+            : s,
         ),
       );
     }
@@ -954,6 +1006,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         logAttendance,
         logBulkAttendance,
         updateAttendanceLog,
+        deleteAttendanceLog,
         recordPayment,
         markPaymentPaid,
         submitHomework,
