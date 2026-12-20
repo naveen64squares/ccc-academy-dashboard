@@ -13,9 +13,11 @@ import {
   Pencil,
   Plus,
   Search,
+  Send,
   Users,
 } from 'lucide-react';
 import { EmptyState } from '../components/EmptyState';
+import { InviteUserModal, type InviteTarget } from '../components/InviteUserModal';
 import { Modal } from '../components/Modal';
 import { StatusBadge } from '../components/StatusBadge';
 import { StudentDrawer } from '../components/StudentDrawer';
@@ -119,6 +121,7 @@ export function StudentsPage() {
   });
   const [page, setPage] = useState(1);
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
+  const [inviteTarget, setInviteTarget] = useState<InviteTarget | null>(null);
   const [showModal, setShowModal] = useState(false);
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
   const [saving, setSaving] = useState(false);
@@ -759,6 +762,24 @@ export function StudentsPage() {
                             {isAdmin && (
                               <button
                                 type="button"
+                                onClick={() =>
+                                  setInviteTarget({
+                                    recordId: s.id,
+                                    fullName: s.full_name,
+                                    email: s.email ?? '',
+                                    role: 'student',
+                                  })
+                                }
+                                title={`Invite ${s.full_name}`}
+                                className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 transition-colors hover:text-sky-900"
+                              >
+                                <Send className="h-3.5 w-3.5" />
+                                Invite
+                              </button>
+                            )}
+                            {isAdmin && (
+                              <button
+                                type="button"
                                 onClick={() => openEditModal(s)}
                                 title={`Edit ${s.full_name}`}
                                 className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 transition-colors hover:text-navy-900"
@@ -1025,6 +1046,15 @@ export function StudentsPage() {
           </div>
         </form>
       </Modal>
+
+      <InviteUserModal
+        target={inviteTarget}
+        onClose={() => setInviteTarget(null)}
+        onSuccess={(_msg, invitedEmail) => {
+          setToast(`Invite sent to ${invitedEmail}`);
+          setTimeout(() => setToast(null), 5000);
+        }}
+      />
     </div>
   );
 }

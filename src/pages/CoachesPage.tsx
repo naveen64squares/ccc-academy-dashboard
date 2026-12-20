@@ -8,11 +8,13 @@ import {
   Mail,
   Plus,
   Search,
+  Send,
   ShieldCheck,
   Trash2,
   Wallet,
 } from 'lucide-react';
 import { EmptyState } from '../components/EmptyState';
+import { InviteUserModal, type InviteTarget } from '../components/InviteUserModal';
 import { Modal } from '../components/Modal';
 import { StatCard } from '../components/StatCard';
 import { StatusBadge } from '../components/StatusBadge';
@@ -45,6 +47,7 @@ export function CoachesPage() {
   const [search, setSearch] = useState('');
   const [selectedPayrollCoach, setSelectedPayrollCoach] = useState<Coach | null>(null);
   const [coachToDelete, setCoachToDelete] = useState<Coach | null>(null);
+  const [inviteTarget, setInviteTarget] = useState<InviteTarget | null>(null);
   const [reassignCoachId, setReassignCoachId] = useState<string>('');
   const [savingCoach, setSavingCoach] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
@@ -54,9 +57,9 @@ export function CoachesPage() {
   const [toast, setToast] = useState<string | null>(null);
   const [payrollMonth, setPayrollMonth] = useState('2026-12');
 
+  const isAdmin = user?.role === 'master_admin';
   const canDeleteCoach = Boolean(
-    user?.role === 'master_admin' &&
-      AUTHORIZED_ADMIN_EMAILS.includes(user.email.trim().toLowerCase()),
+    isAdmin && AUTHORIZED_ADMIN_EMAILS.includes(user!.email.trim().toLowerCase()),
   );
 
   const [form, setForm] = useState({
@@ -408,6 +411,24 @@ export function CoachesPage() {
                   Session Logs ({presentSessions})
                 </button>
                 <div className="flex items-center gap-3">
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setInviteTarget({
+                          recordId: coach.id,
+                          fullName: coach.name,
+                          email: coach.email ?? '',
+                          role: 'coach',
+                        })
+                      }
+                      title={`Invite ${coach.name}`}
+                      className="inline-flex items-center gap-1 font-semibold text-sky-700 transition-colors hover:text-sky-900"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      Invite
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => void handleToggleActive(coach.id)}
@@ -750,6 +771,15 @@ export function CoachesPage() {
           </div>
         </form>
       </Modal>
+
+      <InviteUserModal
+        target={inviteTarget}
+        onClose={() => setInviteTarget(null)}
+        onSuccess={(_msg, invitedEmail) => {
+          setToast(`Invite sent to ${invitedEmail}`);
+          setTimeout(() => setToast(null), 5000);
+        }}
+      />
     </div>
   );
 }
