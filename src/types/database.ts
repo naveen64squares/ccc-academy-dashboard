@@ -181,6 +181,25 @@ export interface HomeworkSubmission {
 
 export type PuzzleDifficulty = 'Beginner' | 'Intermediate' | 'Advanced';
 
+export type HomeworkPuzzleStatus = 'pending' | 'solved' | 'needs_review';
+
+export interface HomeworkPuzzle {
+  id: string;
+  student_id: string;
+  coach_id: string | null;
+  title: string;
+  pgn: string;
+  fen: string;
+  solution_moves: string[];
+  hint?: string | null;
+  due_date?: string | null;
+  status: HomeworkPuzzleStatus;
+  attempts: number;
+  solved_at?: string | null;
+  created_at: string;
+  updated_at?: string;
+}
+
 export interface Puzzle {
   id: string;
   title: string;

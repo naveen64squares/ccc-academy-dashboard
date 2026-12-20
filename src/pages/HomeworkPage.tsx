@@ -7,10 +7,12 @@ import {
   FileText,
   FolderOpen,
   MessageSquare,
+  Puzzle as PuzzleIcon,
   Swords,
   Upload,
 } from 'lucide-react';
 import { EmptyState } from '../components/EmptyState';
+import { HomeworkPuzzlesPanel } from '../components/HomeworkPuzzlesPanel';
 import { Modal } from '../components/Modal';
 import { StatusBadge } from '../components/StatusBadge';
 import { useAcademyData } from '../context/AcademyDataContext';
@@ -24,7 +26,8 @@ const DRIVE_SUBMISSION_FOLDER = 'https://drive.google.com/drive/folders/ccc-acad
 
 export function HomeworkPage() {
   const { user } = useAuth();
-  const { homework, students, coaches, submitHomework, reviewHomework } = useAcademyData();
+  const { homework, homeworkPuzzles, students, coaches, submitHomework, reviewHomework } =
+    useAcademyData();
 
   const isAdmin = user?.role === 'master_admin';
   const isCoach = user?.role === 'coach';
@@ -32,11 +35,23 @@ export function HomeworkPage() {
   const coachId = user?.linked_coach_id ?? 'coach-1';
   const studentId = user?.linked_student_id ?? 'stu-1';
 
+  const [activeTab, setActiveTab] = useState<'submissions' | 'puzzles'>('submissions');
+
   const scopedHomework = isAdmin
     ? homework
     : isCoach
       ? homework.filter((h) => h.coach_id === coachId)
       : homework.filter((h) => h.student_id === studentId);
+
+  const scopedPuzzlesCount = isAdmin
+    ? homeworkPuzzles.length
+    : isCoach
+      ? homeworkPuzzles.filter((p) => {
+          if (p.coach_id === coachId) return true;
+          const stu = students.find((s) => s.id === p.student_id);
+          return stu?.assigned_coach_id === coachId;
+        }).length
+      : homeworkPuzzles.filter((p) => p.student_id === studentId).length;
 
   const [statusFilter, setStatusFilter] = useState<'all' | HomeworkStatus>('all');
   const visibleHomework = scopedHomework.filter(
@@ -129,30 +144,68 @@ export function HomeworkPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-navy-900">Homework Submissions</h2>
+          <h2 className="text-xl font-bold text-navy-900">
+            {activeTab === 'submissions' ? 'Homework Submissions' : 'Assigned PGN Puzzles'}
+          </h2>
           <p className="text-sm text-slate-500">
-            Attach PGN, PDF, image, or video files up to <strong>100 MB</strong> via Google Drive, plus optional Lichess study links.
+            {activeTab === 'submissions'
+              ? 'Attach PGN, PDF, image, or video files up to 100 MB via Google Drive, plus optional Lichess study links.'
+              : 'Assign interactive PGN chess puzzles per student and track completion right on the board.'}
           </p>
         </div>
-        <div className="flex items-center gap-2.5">
-          <a
-            href={DRIVE_SUBMISSION_FOLDER}
-            target="_blank"
-            rel="noreferrer"
-            className="btn-secondary text-xs"
-          >
-            <FolderOpen className="h-4 w-4 text-gold-600" />
-            Drive Folder
-          </a>
-          {isStudent && (
-            <button type="button" onClick={() => setShowSubmit(true)} className="btn-gold">
-              <Upload className="h-4 w-4" />
-              Submit Homework
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1">
+            <button
+              type="button"
+              onClick={() => setActiveTab('submissions')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                activeTab === 'submissions'
+                  ? 'bg-navy-900 text-gold-300'
+                  : 'text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              Submissions ({scopedHomework.length})
             </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('puzzles')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                activeTab === 'puzzles'
+                  ? 'bg-navy-900 text-gold-300'
+                  : 'text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              <PuzzleIcon className="h-3.5 w-3.5" />
+              Assigned PGN Puzzles ({scopedPuzzlesCount})
+            </button>
+          </div>
+          {activeTab === 'submissions' && (
+            <>
+              <a
+                href={DRIVE_SUBMISSION_FOLDER}
+                target="_blank"
+                rel="noreferrer"
+                className="btn-secondary text-xs"
+              >
+                <FolderOpen className="h-4 w-4 text-gold-600" />
+                Drive Folder
+              </a>
+              {isStudent && (
+                <button type="button" onClick={() => setShowSubmit(true)} className="btn-gold">
+                  <Upload className="h-4 w-4" />
+                  Submit Homework
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>
 
+      {activeTab === 'puzzles' ? (
+        <HomeworkPuzzlesPanel />
+      ) : (
+        <>
       {toast && (
         <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800">
           <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
@@ -461,6 +514,8 @@ export function HomeworkPage() {
           </div>
         </form>
       </Modal>
+        </>
+      )}
     </div>
   );
 }

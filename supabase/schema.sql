@@ -71,6 +71,10 @@ do $$ begin
 exception when duplicate_object then null; end $$;
 
 do $$ begin
+  create type public.homework_puzzle_status as enum ('pending', 'solved', 'needs_review');
+exception when duplicate_object then null; end $$;
+
+do $$ begin
   create type public.lead_stage as enum (
     'new_lead',
     'contacted',
@@ -293,6 +297,24 @@ create table if not exists public.puzzle_attempts (
   unique (puzzle_id, student_id)
 );
 
+-- 3.13 Assigned Homework PGN Puzzles (per-student interactive board assignments)
+create table if not exists public.homework_puzzles (
+  id uuid primary key default gen_random_uuid(),
+  student_id uuid not null references public.students (id) on delete cascade,
+  coach_id uuid references public.coaches (id) on delete set null,
+  title text not null,
+  pgn text not null,
+  fen text not null,
+  solution_moves text[] not null default '{}',
+  hint text,
+  due_date date,
+  status public.homework_puzzle_status not null default 'pending',
+  attempts integer not null default 0 check (attempts >= 0),
+  solved_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
 -- 4. INDEXES
 create index if not exists idx_students_coach on public.students (assigned_coach_id);
 create index if not exists idx_students_status on public.students (status);
@@ -308,6 +330,8 @@ create index if not exists idx_homework_student on public.homework_submissions (
 create index if not exists idx_homework_coach_status on public.homework_submissions (coach_id, status);
 create index if not exists idx_leads_stage on public.leads (stage);
 create index if not exists idx_leads_followup on public.leads (next_followup_at);
+create index if not exists idx_homework_puzzles_student_status on public.homework_puzzles (student_id, status);
+create index if not exists idx_homework_puzzles_coach on public.homework_puzzles (coach_id);
 
 -- 5. UTILITY TRIGGERS
 
@@ -356,6 +380,10 @@ create trigger trg_leads_updated_at before update on public.leads
 
 drop trigger if exists trg_attendance_updated_at on public.attendance_logs;
 create trigger trg_attendance_updated_at before update on public.attendance_logs
+  for each row execute function public.handle_updated_at();
+
+drop trigger if exists trg_homework_puzzles_updated_at on public.homework_puzzles;
+create trigger trg_homework_puzzles_updated_at before update on public.homework_puzzles
   for each row execute function public.handle_updated_at();
 
 -- 5.2 Auto-create profile when a new Supabase Auth user is created
@@ -513,6 +541,7 @@ alter table public.homework_submissions enable row level security;
 alter table public.leads enable row level security;
 alter table public.puzzles enable row level security;
 alter table public.puzzle_attempts enable row level security;
+alter table public.homework_puzzles enable row level security;
 
 -- 8. ROW LEVEL SECURITY POLICIES (Idempotent: DROP IF EXISTS before CREATE)
 
@@ -719,6 +748,38 @@ create policy "puzzle_attempts_admin_coach_select" on public.puzzle_attempts
 drop policy if exists "puzzle_attempts_student_self" on public.puzzle_attempts;
 create policy "puzzle_attempts_student_self" on public.puzzle_attempts
   for all using (student_id = public.current_student_id())
+  with check (student_id = public.current_student_id());
+
+-- 8.13 HOMEWORK PGN PUZZLES (per-student board assignments)
+drop policy if exists "homework_puzzles_admin_all" on public.homework_puzzles;
+create policy "homework_puzzles_admin_all" on public.homework_puzzles
+  for all using (public.is_master_admin()) with check (public.is_master_admin());
+
+drop policy if exists "homework_puzzles_coach_assigned" on public.homework_puzzles;
+create policy "homework_puzzles_coach_assigned" on public.homework_puzzles
+  for all
+  using (
+    coach_id = public.current_coach_id()
+    or exists (
+      select 1 from public.students s
+      where s.id = homework_puzzles.student_id and s.assigned_coach_id = public.current_coach_id()
+    )
+  )
+  with check (
+    coach_id = public.current_coach_id()
+    or exists (
+      select 1 from public.students s
+      where s.id = homework_puzzles.student_id and s.assigned_coach_id = public.current_coach_id()
+    )
+  );
+
+drop policy if exists "homework_puzzles_student_select" on public.homework_puzzles;
+create policy "homework_puzzles_student_select" on public.homework_puzzles
+  for select using (student_id = public.current_student_id());
+
+drop policy if exists "homework_puzzles_student_update" on public.homework_puzzles;
+create policy "homework_puzzles_student_update" on public.homework_puzzles
+  for update using (student_id = public.current_student_id())
   with check (student_id = public.current_student_id());
 
 -- 9. RELOAD POSTGREST SCHEMA CACHE

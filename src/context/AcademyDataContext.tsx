@@ -18,6 +18,8 @@ import type {
   Batch,
   Coach,
   FeePlan,
+  HomeworkPuzzle,
+  HomeworkPuzzleStatus,
   HomeworkStatus,
   HomeworkSubmission,
   Lead,
@@ -44,6 +46,8 @@ interface AcademyDataContextValue {
   attendance: AttendanceLog[];
   payments: Payment[];
   homework: HomeworkSubmission[];
+  homeworkPuzzles: HomeworkPuzzle[];
+  homeworkPuzzlesError: string | null;
   leads: Lead[];
   puzzles: Puzzle[];
   completedPuzzleIds: string[];
@@ -55,6 +59,17 @@ interface AcademyDataContextValue {
   studentsError: string | null;
   refreshCoaches: () => Promise<void>;
   refreshStudents: () => Promise<void>;
+  refreshHomeworkPuzzles: () => Promise<void>;
+  assignHomeworkPuzzles: (
+    items: Array<
+      Omit<HomeworkPuzzle, 'id' | 'created_at' | 'updated_at' | 'attempts' | 'solved_at' | 'status'>
+    >,
+  ) => Promise<{ error: string | null; count: number }>;
+  updateHomeworkPuzzleProgress: (
+    id: string,
+    patch: { status?: HomeworkPuzzleStatus; attempts?: number; solved_at?: string | null },
+  ) => Promise<{ error: string | null }>;
+  deleteHomeworkPuzzle: (id: string) => Promise<{ error: string | null }>;
   addStudent: (student: Omit<Student, 'id' | 'student_code'>) => Promise<{ error: string | null }>;
   updateStudent: (
     id: string,
@@ -126,6 +141,8 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
   const [homework, setHomework] = useState<HomeworkSubmission[]>(() =>
     isLiveMode ? [] : INITIAL_HOMEWORK,
   );
+  const [homeworkPuzzles, setHomeworkPuzzles] = useState<HomeworkPuzzle[]>([]);
+  const [homeworkPuzzlesError, setHomeworkPuzzlesError] = useState<string | null>(null);
   const [leads, setLeads] = useState<Lead[]>(() => (isLiveMode ? [] : INITIAL_LEADS));
   const [puzzles, setPuzzles] = useState<Puzzle[]>(() => (isLiveMode ? [] : INITIAL_PUZZLES));
   const [completedPuzzleIds, setCompletedPuzzleIds] = useState<string[]>(() =>
@@ -197,6 +214,8 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
       setAttendance([]);
       setPayments([]);
       setHomework([]);
+      setHomeworkPuzzles([]);
+      setHomeworkPuzzlesError(null);
       setLeads([]);
       setPuzzles([]);
       setCompletedPuzzleIds([]);
@@ -220,6 +239,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         attendanceRes,
         paymentsRes,
         homeworkRes,
+        homeworkPuzzlesRes,
         leadsRes,
         puzzlesRes,
       ] = await Promise.all([
@@ -230,6 +250,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         client.from('attendance_logs').select('*').order('session_date', { ascending: false }),
         client.from('payments').select('*').order('created_at', { ascending: false }),
         client.from('homework_submissions').select('*').order('submitted_at', { ascending: false }),
+        client.from('homework_puzzles').select('*').order('created_at', { ascending: false }),
         client.from('leads').select('*').order('created_at', { ascending: false }),
         client.from('puzzles').select('*').order('created_at', { ascending: false }),
       ]);
@@ -263,6 +284,14 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
       setAttendance((attendanceRes.data as AttendanceLog[]) ?? []);
       setPayments((paymentsRes.data as Payment[]) ?? []);
       setHomework((homeworkRes.data as HomeworkSubmission[]) ?? []);
+      if (homeworkPuzzlesRes.error) {
+        console.warn('[Supabase] homework_puzzles fetch:', homeworkPuzzlesRes.error.message);
+        setHomeworkPuzzlesError(homeworkPuzzlesRes.error.message);
+        setHomeworkPuzzles([]);
+      } else {
+        setHomeworkPuzzlesError(null);
+        setHomeworkPuzzles((homeworkPuzzlesRes.data as HomeworkPuzzle[]) ?? []);
+      }
       setLeads((leadsRes.data as Lead[]) ?? []);
       setPuzzles((puzzlesRes.data as Puzzle[]) ?? []);
     };
@@ -1060,6 +1089,113 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
     setCompletedPuzzleIds((prev) => (prev.includes(puzzleId) ? prev : [...prev, puzzleId]));
   };
 
+  const refreshHomeworkPuzzles = useCallback(async () => {
+    const client = supabase;
+    if (!isLiveMode || !client) {
+      setHomeworkPuzzlesError(null);
+      return;
+    }
+    const { data, error } = await client
+      .from('homework_puzzles')
+      .select('*')
+      .order('created_at', { ascending: false });
+    if (error) {
+      console.error('[Supabase] Failed to fetch homework_puzzles:', error);
+      setHomeworkPuzzlesError(error.message);
+      setHomeworkPuzzles([]);
+      return;
+    }
+    setHomeworkPuzzlesError(null);
+    setHomeworkPuzzles((data as HomeworkPuzzle[]) ?? []);
+  }, [isLiveMode]);
+
+  const assignHomeworkPuzzles = async (
+    items: Array<
+      Omit<HomeworkPuzzle, 'id' | 'created_at' | 'updated_at' | 'attempts' | 'solved_at' | 'status'>
+    >,
+  ): Promise<{ error: string | null; count: number }> => {
+    if (items.length === 0) return { error: 'No puzzles selected to assign.', count: 0 };
+
+    const client = supabase;
+    if (isLiveMode && client) {
+      const payload = items.map((item) => ({
+        student_id: item.student_id,
+        coach_id: item.coach_id || null,
+        title: item.title.trim(),
+        pgn: item.pgn.trim(),
+        fen: item.fen.trim(),
+        solution_moves: item.solution_moves,
+        hint: item.hint?.trim() || null,
+        due_date: item.due_date?.trim() || null,
+        status: 'pending' as HomeworkPuzzleStatus,
+        attempts: 0,
+      }));
+      const { error } = await client.from('homework_puzzles').insert(payload).select('*');
+      if (error) {
+        console.error('[Supabase] Failed to assign homework puzzles:', error);
+        return { error: error.message, count: 0 };
+      }
+      await refreshHomeworkPuzzles();
+      return { error: null, count: payload.length };
+    }
+
+    const now = new Date().toISOString();
+    const created: HomeworkPuzzle[] = items.map((item) => ({
+      ...item,
+      id: uid('hwp'),
+      status: 'pending',
+      attempts: 0,
+      solved_at: null,
+      created_at: now,
+      updated_at: now,
+    }));
+    setHomeworkPuzzles((prev) => [...created, ...prev]);
+    return { error: null, count: created.length };
+  };
+
+  const updateHomeworkPuzzleProgress = async (
+    id: string,
+    patch: { status?: HomeworkPuzzleStatus; attempts?: number; solved_at?: string | null },
+  ): Promise<{ error: string | null }> => {
+    const client = supabase;
+    if (isLiveMode && client) {
+      const { error } = await client
+        .from('homework_puzzles')
+        .update(patch)
+        .eq('id', id)
+        .select('*')
+        .single();
+      if (error) {
+        console.error('[Supabase] Failed to update homework puzzle:', error);
+        return { error: error.message };
+      }
+      setHomeworkPuzzles((prev) =>
+        prev.map((p) => (p.id === id ? { ...p, ...patch, updated_at: new Date().toISOString() } : p)),
+      );
+      return { error: null };
+    }
+
+    setHomeworkPuzzles((prev) =>
+      prev.map((p) => (p.id === id ? { ...p, ...patch, updated_at: new Date().toISOString() } : p)),
+    );
+    return { error: null };
+  };
+
+  const deleteHomeworkPuzzle = async (id: string): Promise<{ error: string | null }> => {
+    const client = supabase;
+    if (isLiveMode && client) {
+      const { error } = await client.from('homework_puzzles').delete().eq('id', id);
+      if (error) {
+        console.error('[Supabase] Failed to delete homework puzzle:', error);
+        return { error: error.message };
+      }
+      setHomeworkPuzzles((prev) => prev.filter((p) => p.id !== id));
+      return { error: null };
+    }
+    setHomeworkPuzzles((prev) => prev.filter((p) => p.id !== id));
+    return { error: null };
+  };
+
   const updateSettings = (partial: Partial<AcademySettings>) => {
     setSettings((prev) => ({ ...prev, ...partial }));
   };
@@ -1074,6 +1210,8 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         attendance,
         payments,
         homework,
+        homeworkPuzzles,
+        homeworkPuzzlesError,
         leads,
         puzzles,
         completedPuzzleIds,
@@ -1085,6 +1223,10 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         studentsError,
         refreshCoaches,
         refreshStudents,
+        refreshHomeworkPuzzles,
+        assignHomeworkPuzzles,
+        updateHomeworkPuzzleProgress,
+        deleteHomeworkPuzzle,
         addStudent,
         updateStudent,
         updateStudentStatus,
