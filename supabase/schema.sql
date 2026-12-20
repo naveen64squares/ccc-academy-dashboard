@@ -248,7 +248,7 @@ create table if not exists public.leads (
   student_name text not null,
   student_age integer check (student_age is null or (student_age >= 4 and student_age <= 99)),
   phone text not null,
-  email text not null,
+  email text,
   country text not null default 'India',
   timezone text not null default 'Asia/Kolkata',
   source text not null default 'Website',

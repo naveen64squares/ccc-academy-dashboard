@@ -39,10 +39,18 @@ const STAGE_TONES: Record<LeadStage, 'blue' | 'indigo' | 'gold' | 'teal' | 'gree
 };
 
 const SOURCES = ['Website', 'WhatsApp', 'Instagram', 'Referral'];
+const COACH_REQUIRED_STAGES: LeadStage[] = ['quote_sent', 'followup_pending', 'enrolled'];
 
 export function LeadsPage() {
-  const { leads, coaches, feePlans, addLead, updateLeadStage, convertLeadToStudent } =
-    useAcademyData();
+  const {
+    leads,
+    coaches,
+    feePlans,
+    addLead,
+    updateLeadStage,
+    assignLeadCoach,
+    convertLeadToStudent,
+  } = useAcademyData();
 
   const [view, setView] = useState<'pipeline' | 'table'>('pipeline');
   const [search, setSearch] = useState('');
@@ -52,6 +60,12 @@ export function LeadsPage() {
 
   const [showAdd, setShowAdd] = useState(false);
   const [convertingLead, setConvertingLead] = useState<Lead | null>(null);
+  const [pendingCoachGate, setPendingCoachGate] = useState<{
+    lead: Lead;
+    targetStage: LeadStage;
+  } | null>(null);
+  const [gateCoachId, setGateCoachId] = useState('');
+  const [gateError, setGateError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const [form, setForm] = useState({
@@ -96,7 +110,7 @@ export function LeadsPage() {
       student_name: form.student_name.trim(),
       student_age: Number(form.student_age) || null,
       phone: form.phone.trim(),
-      email: form.email.trim(),
+      email: form.email.trim() || null,
       country: form.country,
       timezone: form.timezone,
       source: form.source,
@@ -112,9 +126,48 @@ export function LeadsPage() {
       student_name: '',
       phone: '',
       email: '',
+      assigned_coach_id: '',
       next_followup_at: '',
       notes: '',
     }));
+  };
+
+  const requestStageChange = (leadId: string, targetStage: LeadStage) => {
+    const lead = leads.find((l) => l.id === leadId);
+    if (!lead) return;
+
+    if (COACH_REQUIRED_STAGES.includes(targetStage) && !lead.assigned_coach_id) {
+      setGateCoachId('');
+      setGateError(null);
+      setPendingCoachGate({ lead, targetStage });
+      return;
+    }
+
+    updateLeadStage(leadId, targetStage);
+    if (targetStage === 'enrolled' && !lead.converted_student_id) {
+      setToast(
+        `${lead.student_name} moved to Stage 8 (Enrolled). Click "Convert to Student" to add them to the roster.`,
+      );
+      setTimeout(() => setToast(null), 4500);
+    }
+  };
+
+  const handleConfirmCoachGate = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingCoachGate) return;
+    if (!gateCoachId) {
+      setGateError('Please assign a coach before sending the invoice.');
+      return;
+    }
+    const chosen = coaches.find((c) => c.id === gateCoachId);
+    assignLeadCoach(pendingCoachGate.lead.id, gateCoachId, pendingCoachGate.targetStage);
+    setToast(
+      `Assigned ${chosen ? `${chosen.title} ${chosen.name}` : 'coach'} and moved ${pendingCoachGate.lead.student_name} to ${LEAD_STAGE_LABELS[pendingCoachGate.targetStage]}.`,
+    );
+    setTimeout(() => setToast(null), 4500);
+    setPendingCoachGate(null);
+    setGateCoachId('');
+    setGateError(null);
   };
 
   const openConvertModal = (lead: Lead) => {
@@ -135,12 +188,15 @@ export function LeadsPage() {
     if (!convertingLead) return;
     const plan = feePlans.find((p) => p.id === convertForm.fee_plan_id) ?? feePlans[0];
     const currency: CurrencyCode = plan?.currency ?? 'INR';
+    const studentEmail =
+      convertingLead.email?.trim() ||
+      `${convertingLead.student_name.toLowerCase().replace(/[^a-z0-9]/g, '') || 'student'}@coimbatorechesscentre.com`;
     const studentCode = convertLeadToStudent(convertingLead.id, {
       full_name: convertingLead.student_name,
-      email: convertingLead.email,
+      email: studentEmail,
       phone: convertingLead.phone,
       parent_name: convertingLead.parent_name,
-      parent_email: convertingLead.email,
+      parent_email: convertingLead.email?.trim() || null,
       parent_phone: convertingLead.phone,
       country: convertingLead.country,
       timezone: convertingLead.timezone,
@@ -165,16 +221,7 @@ export function LeadsPage() {
 
   const handleDropOnStage = (stage: LeadStage) => {
     if (draggedLeadId) {
-      updateLeadStage(draggedLeadId, stage);
-      if (stage === 'enrolled') {
-        const lead = leads.find((l) => l.id === draggedLeadId);
-        if (lead && !lead.converted_student_id) {
-          setToast(
-            `${lead.student_name} moved to Stage 8 (Enrolled). Click "Convert to Student" to add them to the roster.`,
-          );
-          setTimeout(() => setToast(null), 4500);
-        }
-      }
+      requestStageChange(draggedLeadId, stage);
     }
     setDraggedLeadId(null);
     setDropTargetStage(null);
@@ -392,7 +439,7 @@ export function LeadsPage() {
                                 aria-label={`Move stage for ${lead.student_name}`}
                                 value={lead.stage}
                                 onChange={(e) =>
-                                  updateLeadStage(lead.id, e.target.value as LeadStage)
+                                  requestStageChange(lead.id, e.target.value as LeadStage)
                                 }
                                 className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-navy-900 max-w-[130px]"
                               >
@@ -440,7 +487,7 @@ export function LeadsPage() {
                       </td>
                       <td className="px-4 py-3.5 text-xs text-slate-600">
                         <div>{lead.phone}</div>
-                        <div className="text-slate-400">{lead.email}</div>
+                        <div className="text-slate-400">{lead.email || '—'}</div>
                       </td>
                       <td className="px-4 py-3.5 text-xs text-slate-600">
                         {lead.country}
@@ -458,7 +505,9 @@ export function LeadsPage() {
                       <td className="px-4 py-3.5">
                         <select
                           value={lead.stage}
-                          onChange={(e) => updateLeadStage(lead.id, e.target.value as LeadStage)}
+                          onChange={(e) =>
+                            requestStageChange(lead.id, e.target.value as LeadStage)
+                          }
                           className="input-field py-1 text-xs w-auto max-w-[190px]"
                         >
                           {LEAD_STAGES.map((st) => (
@@ -594,6 +643,74 @@ export function LeadsPage() {
         )}
       </Modal>
 
+      {/* Assign Coach Required Modal (Before Invoice / Payment Stage) */}
+      <Modal
+        open={Boolean(pendingCoachGate)}
+        onClose={() => {
+          setPendingCoachGate(null);
+          setGateCoachId('');
+          setGateError(null);
+        }}
+        title="Please assign a coach before sending the invoice"
+        subtitle={
+          pendingCoachGate
+            ? `Moving "${pendingCoachGate.lead.student_name}" to ${LEAD_STAGE_LABELS[pendingCoachGate.targetStage]} requires an assigned coach.`
+            : ''
+        }
+      >
+        {pendingCoachGate && (
+          <form onSubmit={handleConfirmCoachGate} className="space-y-4">
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs text-amber-900">
+              Please assign a coach before sending the invoice. Once assigned, the lead will move
+              automatically to <strong>{LEAD_STAGE_LABELS[pendingCoachGate.targetStage]}</strong>.
+            </div>
+            <div>
+              <label htmlFor="gate-coach-select" className="label-text">
+                Select Coach *
+              </label>
+              <select
+                id="gate-coach-select"
+                value={gateCoachId}
+                onChange={(e) => {
+                  setGateCoachId(e.target.value);
+                  if (e.target.value) setGateError(null);
+                }}
+                className="input-field"
+              >
+                <option value="">Choose an active coach…</option>
+                {coaches
+                  .filter((c) => c.active)
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.title ? `${c.title} ` : ''}
+                      {c.name}
+                    </option>
+                  ))}
+              </select>
+              {gateError && (
+                <p className="mt-1.5 text-xs font-medium text-rose-600">{gateError}</p>
+              )}
+            </div>
+            <div className="flex justify-end gap-2.5 border-t border-slate-100 pt-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingCoachGate(null);
+                  setGateCoachId('');
+                  setGateError(null);
+                }}
+                className="btn-secondary"
+              >
+                Cancel
+              </button>
+              <button type="submit" className="btn-gold">
+                Assign Coach &amp; Move
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
       {/* Add Lead Modal */}
       <Modal
         open={showAdd}
@@ -632,13 +749,13 @@ export function LeadsPage() {
             />
           </div>
           <div>
-            <label className="label-text">Email</label>
+            <label className="label-text">Email (Optional)</label>
             <input
-              required
               type="email"
               value={form.email}
               onChange={(e) => setForm({ ...form, email: e.target.value })}
               className="input-field"
+              placeholder="Leave blank if not shared yet"
             />
           </div>
           <div>
@@ -676,7 +793,7 @@ export function LeadsPage() {
             </select>
           </div>
           <div>
-            <label className="label-text">Assign Coach</label>
+            <label className="label-text">Assign Coach (Optional)</label>
             <select
               value={form.assigned_coach_id}
               onChange={(e) => setForm({ ...form, assigned_coach_id: e.target.value })}

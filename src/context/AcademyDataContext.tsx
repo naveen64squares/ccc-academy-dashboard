@@ -71,6 +71,7 @@ interface AcademyDataContextValue {
   reviewHomework: (id: string, status: HomeworkStatus, feedback: string) => void;
   addLead: (lead: Omit<Lead, 'id' | 'created_at'>) => void;
   updateLeadStage: (id: string, stage: LeadStage) => void;
+  assignLeadCoach: (id: string, coachId: string | null, nextStage?: LeadStage) => void;
   convertLeadToStudent: (
     leadId: string,
     studentData: Omit<Student, 'id' | 'student_code'>,
@@ -520,11 +521,59 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
   };
 
   const addLead = (lead: Omit<Lead, 'id' | 'created_at'>) => {
-    setLeads((prev) => [{ ...lead, id: uid('lead'), created_at: new Date().toISOString() }, ...prev]);
+    const cleanLead: Omit<Lead, 'id' | 'created_at'> = {
+      ...lead,
+      email: lead.email?.trim() || null,
+      assigned_coach_id: lead.assigned_coach_id || null,
+    };
+
+    if (isLiveMode && supabase) {
+      void supabase
+        .from('leads')
+        .insert([
+          {
+            parent_name: cleanLead.parent_name,
+            student_name: cleanLead.student_name,
+            student_age: cleanLead.student_age ?? null,
+            phone: cleanLead.phone,
+            email: cleanLead.email,
+            country: cleanLead.country,
+            timezone: cleanLead.timezone,
+            source: cleanLead.source,
+            stage: cleanLead.stage,
+            notes: cleanLead.notes ?? null,
+            assigned_coach_id: cleanLead.assigned_coach_id,
+            trial_date: cleanLead.trial_date ?? null,
+            next_followup_at: cleanLead.next_followup_at ?? null,
+          },
+        ])
+        .select('*')
+        .single()
+        .then(({ data }) => {
+          if (data) {
+            setLeads((prev) => [data as Lead, ...prev]);
+          }
+        });
+      return;
+    }
+
+    setLeads((prev) => [{ ...cleanLead, id: uid('lead'), created_at: new Date().toISOString() }, ...prev]);
   };
 
   const updateLeadStage = (id: string, stage: LeadStage) => {
+    if (isLiveMode && supabase) {
+      void supabase.from('leads').update({ stage }).eq('id', id);
+    }
     setLeads((prev) => prev.map((l) => (l.id === id ? { ...l, stage } : l)));
+  };
+
+  const assignLeadCoach = (id: string, coachId: string | null, nextStage?: LeadStage) => {
+    const patch: Partial<Lead> = { assigned_coach_id: coachId };
+    if (nextStage) patch.stage = nextStage;
+    if (isLiveMode && supabase) {
+      void supabase.from('leads').update(patch).eq('id', id);
+    }
+    setLeads((prev) => prev.map((l) => (l.id === id ? { ...l, ...patch } : l)));
   };
 
   const convertLeadToStudent = (
@@ -609,6 +658,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         reviewHomework,
         addLead,
         updateLeadStage,
+        assignLeadCoach,
         convertLeadToStudent,
         addPuzzles,
         markPuzzleCompleted,

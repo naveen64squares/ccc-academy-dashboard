@@ -190,7 +190,7 @@ export interface Lead {
   student_name: string;
   student_age?: number | null;
   phone: string;
-  email: string;
+  email?: string | null;
   country: string;
   timezone: string;
   source: string;
