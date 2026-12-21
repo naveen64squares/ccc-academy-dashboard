@@ -386,7 +386,7 @@ drop trigger if exists trg_homework_puzzles_updated_at on public.homework_puzzle
 create trigger trg_homework_puzzles_updated_at before update on public.homework_puzzles
   for each row execute function public.handle_updated_at();
 
--- 5.2 Auto-create profile when a new Supabase Auth user is created
+-- 5.2 Auto-create profile AND auto-link coaches/students by email when a Supabase Auth user is created
 create or replace function public.handle_new_auth_user()
 returns trigger
 language plpgsql
@@ -398,13 +398,23 @@ begin
   values (
     new.id,
     new.email,
-    coalesce(new.raw_user_meta_data->>'full_name', split_part(new.email, '@', 1)),
+    coalesce(new.raw_user_meta_data->>'full_name', new.raw_user_meta_data->>'name', split_part(new.email, '@', 1)),
     case
       when lower(new.email) in ('coimbatorechesscentre@gmail.com', 'naveen64squares@gmail.com') then 'master_admin'::public.user_role
       else coalesce((new.raw_user_meta_data->>'role')::public.user_role, 'student')
     end
   )
   on conflict (id) do nothing;
+
+  -- Auto-link matching coach or student profile_id by email
+  update public.coaches
+  set profile_id = new.id
+  where lower(email) = lower(new.email) and profile_id is null;
+
+  update public.students
+  set profile_id = new.id
+  where email is not null and lower(email) = lower(new.email) and profile_id is null;
+
   return new;
 end;
 $$;
@@ -515,7 +525,13 @@ stable
 security definer
 set search_path = public
 as $$
-  select id from public.coaches where profile_id = auth.uid() limit 1;
+  select c.id
+  from public.coaches c
+  left join auth.users u on u.id = auth.uid()
+  where c.profile_id = auth.uid()
+     or (u.email is not null and lower(c.email) = lower(u.email))
+  order by case when c.profile_id = auth.uid() then 0 else 1 end
+  limit 1;
 $$;
 
 create or replace function public.current_student_id()
@@ -525,7 +541,13 @@ stable
 security definer
 set search_path = public
 as $$
-  select id from public.students where profile_id = auth.uid() limit 1;
+  select s.id
+  from public.students s
+  left join auth.users u on u.id = auth.uid()
+  where s.profile_id = auth.uid()
+     or (u.email is not null and s.email is not null and lower(s.email) = lower(u.email))
+  order by case when s.profile_id = auth.uid() then 0 else 1 end
+  limit 1;
 $$;
 
 -- 7. ENABLE ROW LEVEL SECURITY ON ALL TABLES
@@ -566,7 +588,10 @@ create policy "coaches_admin_all" on public.coaches
 
 drop policy if exists "coaches_self_select" on public.coaches;
 create policy "coaches_self_select" on public.coaches
-  for select using (profile_id = auth.uid());
+  for select using (
+    profile_id = auth.uid()
+    or id = public.current_coach_id()
+  );
 
 drop policy if exists "coaches_student_read_assigned" on public.coaches;
 create policy "coaches_student_read_assigned" on public.coaches
@@ -609,12 +634,37 @@ create policy "students_admin_all" on public.students
 
 drop policy if exists "students_coach_select_assigned" on public.students;
 create policy "students_coach_select_assigned" on public.students
-  for select using (assigned_coach_id = public.current_coach_id());
+  for select using (
+    assigned_coach_id = public.current_coach_id()
+    or exists (
+      select 1 from public.batches b
+      where b.id = students.primary_batch_id and b.coach_id = public.current_coach_id()
+    )
+    or exists (
+      select 1
+      from public.batch_enrollments be
+      join public.batches b on b.id = be.batch_id
+      where be.student_id = students.id and b.coach_id = public.current_coach_id()
+    )
+  );
 
 drop policy if exists "students_coach_update_assigned" on public.students;
 create policy "students_coach_update_assigned" on public.students
-  for update using (assigned_coach_id = public.current_coach_id())
-  with check (assigned_coach_id = public.current_coach_id());
+  for update
+  using (
+    assigned_coach_id = public.current_coach_id()
+    or exists (
+      select 1 from public.batches b
+      where b.id = students.primary_batch_id and b.coach_id = public.current_coach_id()
+    )
+  )
+  with check (
+    assigned_coach_id = public.current_coach_id()
+    or exists (
+      select 1 from public.batches b
+      where b.id = students.primary_batch_id and b.coach_id = public.current_coach_id()
+    )
+  );
 
 drop policy if exists "students_self_select" on public.students;
 create policy "students_self_select" on public.students
@@ -653,8 +703,8 @@ create policy "attendance_coach_select" on public.attendance_logs
     )
   );
 
--- Coaches may only SELECT assigned logs and INSERT today's attendance (session_date = current_date).
--- UPDATE and DELETE are strictly restricted to Master Admins (via attendance_admin_all).
+-- Coaches may SELECT logs for their own classes/assigned students, and INSERT/UPDATE today's attendance only.
+-- Past-date edits and DELETE remain strictly Master-Admin-only (via attendance_admin_all).
 drop policy if exists "attendance_coach_insert" on public.attendance_logs;
 create policy "attendance_coach_insert" on public.attendance_logs
   for insert with check (
@@ -662,11 +712,40 @@ create policy "attendance_coach_insert" on public.attendance_logs
     and session_date = current_date
     and exists (
       select 1 from public.students s
-      where s.id = attendance_logs.student_id and s.assigned_coach_id = public.current_coach_id()
+      where s.id = attendance_logs.student_id
+        and (
+          s.assigned_coach_id = public.current_coach_id()
+          or exists (
+            select 1 from public.batches b
+            where b.id = s.primary_batch_id and b.coach_id = public.current_coach_id()
+          )
+        )
     )
   );
 
 drop policy if exists "attendance_coach_update" on public.attendance_logs;
+create policy "attendance_coach_update" on public.attendance_logs
+  for update
+  using (
+    session_date = current_date
+    and (
+      coach_id = public.current_coach_id()
+      or exists (
+        select 1 from public.students s
+        where s.id = attendance_logs.student_id and s.assigned_coach_id = public.current_coach_id()
+      )
+    )
+  )
+  with check (
+    session_date = current_date
+    and (
+      coach_id = public.current_coach_id()
+      or exists (
+        select 1 from public.students s
+        where s.id = attendance_logs.student_id and s.assigned_coach_id = public.current_coach_id()
+      )
+    )
+  );
 
 drop policy if exists "attendance_student_select" on public.attendance_logs;
 create policy "attendance_student_select" on public.attendance_logs

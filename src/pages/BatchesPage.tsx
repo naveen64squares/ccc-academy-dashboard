@@ -15,14 +15,16 @@ export function BatchesPage() {
   const [showAdd, setShowAdd] = useState(false);
 
   const isAdmin = user?.role === 'master_admin';
-  const coachId = user?.linked_coach_id ?? 'coach-1';
-  const studentId = user?.linked_student_id ?? 'stu-1';
-  const currentStudent = students.find((s) => s.id === studentId);
+  const coachId = user?.linked_coach_id ?? null;
+  const studentId = user?.linked_student_id ?? null;
+  const currentStudent = studentId ? students.find((s) => s.id === studentId) : undefined;
 
   const visibleBatches = isAdmin
     ? batches
     : user?.role === 'coach'
-      ? batches.filter((b) => b.coach_id === coachId)
+      ? coachId
+        ? batches.filter((b) => b.coach_id === coachId)
+        : []
       : batches.filter((b) => b.id === currentStudent?.primary_batch_id);
 
   const [form, setForm] = useState({

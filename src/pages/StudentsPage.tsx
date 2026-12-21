@@ -135,9 +135,24 @@ export function StudentsPage() {
 
   const isAdmin = user?.role === 'master_admin';
   const isCoach = user?.role === 'coach';
-  const coachId = user?.linked_coach_id ?? 'coach-1';
-  const canEditStudent = (s: Student) =>
-    isAdmin || (isCoach && s.assigned_coach_id === coachId);
+  const coachId = user?.linked_coach_id ?? null;
+
+  const coachBatchIds = useMemo(
+    () =>
+      isCoach && coachId
+        ? new Set(batches.filter((b) => b.coach_id === coachId).map((b) => b.id))
+        : new Set<string>(),
+    [batches, isCoach, coachId],
+  );
+
+  const isAssignedToCoach = (s: Student) =>
+    Boolean(
+      coachId &&
+        (s.assigned_coach_id === coachId ||
+          (s.primary_batch_id && coachBatchIds.has(s.primary_batch_id))),
+    );
+
+  const canEditStudent = (s: Student) => isAdmin || (isCoach && isAssignedToCoach(s));
 
   useEffect(() => {
     const param = searchParams.get('balance');
@@ -147,8 +162,9 @@ export function StudentsPage() {
   }, [searchParams]);
 
   const scopedStudents = useMemo(
-    () => (isAdmin ? students : students.filter((s) => s.assigned_coach_id === coachId)),
-    [students, isAdmin, coachId],
+    () => (isAdmin ? students : isCoach ? students.filter(isAssignedToCoach) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [students, isAdmin, isCoach, coachId, coachBatchIds],
   );
 
   const uniqueRegions = useMemo(
@@ -648,12 +664,16 @@ export function StudentsPage() {
               icon={Users}
               title={
                 scopedStudents.length === 0
-                  ? 'No students enrolled yet'
+                  ? isAdmin
+                    ? 'No students enrolled yet'
+                    : 'No students assigned to you yet'
                   : 'No students match these filters'
               }
               description={
                 scopedStudents.length === 0
-                  ? 'Click "Add Student" to enroll your first student into Supabase.'
+                  ? isAdmin
+                    ? 'Click "Add Student" to enroll your first student into Supabase.'
+                    : 'Students assigned to you by an academy admin will appear here.'
                   : 'Try adjusting your search term or resetting the active filters.'
               }
               action={

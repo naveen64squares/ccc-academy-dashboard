@@ -49,11 +49,23 @@ export function DashboardPage() {
   if (!user) return null;
 
   if (user.role === 'coach') {
-    const coachId = user.linked_coach_id ?? 'coach-1';
-    const myStudents = students.filter((s) => s.assigned_coach_id === coachId);
-    const myBatches = batches.filter((b) => b.coach_id === coachId);
-    const myAttendance = attendance.filter((a) => a.coach_id === coachId);
-    const myHomework = homework.filter((h) => h.coach_id === coachId);
+    const coachId = user.linked_coach_id ?? null;
+    const myBatches = coachId ? batches.filter((b) => b.coach_id === coachId) : [];
+    const myBatchIds = new Set(myBatches.map((b) => b.id));
+    const myStudents = coachId
+      ? students.filter(
+          (s) =>
+            s.assigned_coach_id === coachId ||
+            (s.primary_batch_id && myBatchIds.has(s.primary_batch_id)),
+        )
+      : [];
+    const myStudentIds = new Set(myStudents.map((s) => s.id));
+    const myAttendance = coachId
+      ? attendance.filter((a) => a.coach_id === coachId || myStudentIds.has(a.student_id))
+      : [];
+    const myHomework = coachId
+      ? homework.filter((h) => h.coach_id === coachId || myStudentIds.has(h.student_id))
+      : [];
     const pendingHw = myHomework.filter((h) => h.status === 'pending_review');
     const myRenewals = myStudents
       .filter((s) => s.balance_classes <= 2)

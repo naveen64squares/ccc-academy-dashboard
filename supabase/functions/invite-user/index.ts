@@ -154,13 +154,17 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // 5. Update matching row's email column in public.coaches or public.students
+    // 5. Update matching row's email (and link profile_id) in public.coaches or public.students
     const targetTable = role === 'coach' ? 'coaches' : 'students';
+    const updatePayload: Record<string, unknown> = { email };
+    if (inviteData?.user?.id) {
+      updatePayload.profile_id = inviteData.user.id;
+    }
     const { data: updatedRow, error: updateError } = await adminClient
       .from(targetTable)
-      .update({ email })
+      .update(updatePayload)
       .eq('id', recordId)
-      .select('id, email')
+      .select('id, email, profile_id')
       .maybeSingle();
 
     if (updateError) {

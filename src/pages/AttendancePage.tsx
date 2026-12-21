@@ -83,8 +83,8 @@ export function AttendancePage() {
   const isAdmin = user?.role === 'master_admin';
   const isCoach = user?.role === 'coach';
   const isStudent = user?.role === 'student';
-  const coachId = user?.linked_coach_id ?? 'coach-1';
-  const studentId = user?.linked_student_id ?? 'stu-1';
+  const coachId = user?.linked_coach_id ?? null;
+  const studentId = user?.linked_student_id ?? null;
 
   const canLog = isAdmin || isCoach;
   const todayStr = new Date().toISOString().slice(0, 10);
@@ -97,7 +97,7 @@ export function AttendancePage() {
   const [sessionDate, setSessionDate] = useState(todayStr);
   const [sessionTime, setSessionTime] = useState('');
   const [selectedBatchId, setSelectedBatchId] = useState<string>('all');
-  const [selectedCoachId, setSelectedCoachId] = useState<string>(isCoach ? coachId : 'all');
+  const [selectedCoachId, setSelectedCoachId] = useState<string>(isCoach && coachId ? coachId : 'all');
   const [marks, setMarks] = useState<Record<string, SheetStatus>>({});
   const [notesMap, setNotesMap] = useState<Record<string, string>>({});
   const [statusFilter, setStatusFilter] = useState('all');
@@ -169,23 +169,51 @@ export function AttendancePage() {
   }, [sessionDate]);
 
   const availableBatches = useMemo(
-    () => (isAdmin ? batches : batches.filter((b) => b.coach_id === coachId)),
+    () => (isAdmin ? batches : coachId ? batches.filter((b) => b.coach_id === coachId) : []),
     [batches, isAdmin, coachId],
+  );
+
+  const coachBatchIds = useMemo(
+    () =>
+      isCoach && coachId
+        ? new Set(batches.filter((b) => b.coach_id === coachId).map((b) => b.id))
+        : new Set<string>(),
+    [batches, isCoach, coachId],
+  );
+
+  const coachStudentIds = useMemo(
+    () =>
+      isCoach && coachId
+        ? new Set(
+            students
+              .filter(
+                (s) =>
+                  s.assigned_coach_id === coachId ||
+                  (s.primary_batch_id && coachBatchIds.has(s.primary_batch_id)),
+              )
+              .map((s) => s.id),
+          )
+        : new Set<string>(),
+    [students, isCoach, coachId, coachBatchIds],
   );
 
   const sheetStudents = useMemo(() => {
     const base = isAdmin
       ? students.filter((s) => s.status === 'active' || s.status === 'trial')
-      : students.filter(
-          (s) =>
-            s.assigned_coach_id === coachId && (s.status === 'active' || s.status === 'trial'),
-        );
+      : coachId
+        ? students.filter(
+            (s) =>
+              (s.assigned_coach_id === coachId ||
+                (s.primary_batch_id && coachBatchIds.has(s.primary_batch_id))) &&
+              (s.status === 'active' || s.status === 'trial'),
+          )
+        : [];
     return base.filter((s) => {
       const matchBatch = selectedBatchId === 'all' || s.primary_batch_id === selectedBatchId;
       const matchCoach = !isAdmin || selectedCoachId === 'all' || s.assigned_coach_id === selectedCoachId;
       return matchBatch && matchCoach;
     });
-  }, [students, isAdmin, coachId, selectedBatchId, selectedCoachId]);
+  }, [students, isAdmin, coachId, coachBatchIds, selectedBatchId, selectedCoachId]);
 
   const setAllStatus = (status: SheetStatus) => {
     const next: Record<string, SheetStatus> = { ...marks };
@@ -365,13 +393,24 @@ export function AttendancePage() {
     );
   }, [logsMonth]);
 
+  const scopedAttendance = useMemo(() => {
+    if (isAdmin) return attendance;
+    if (isCoach) {
+      if (!coachId) return [];
+      return attendance.filter(
+        (a) => a.coach_id === coachId || coachStudentIds.has(a.student_id),
+      );
+    }
+    return studentId ? attendance.filter((a) => a.student_id === studentId) : [];
+  }, [attendance, isAdmin, isCoach, coachId, coachStudentIds, studentId]);
+
   const uniqueLogStudents = useMemo(() => {
-    const ids = new Set(attendance.map((l) => l.student_id));
+    const ids = new Set(scopedAttendance.map((l) => l.student_id));
     return Array.from(ids)
       .map((id) => students.find((s) => s.id === id))
       .filter((s): s is NonNullable<typeof s> => Boolean(s))
       .sort((a, b) => a.full_name.localeCompare(b.full_name, undefined, { sensitivity: 'base' }));
-  }, [attendance, students]);
+  }, [scopedAttendance, students]);
 
   const filteredDropdownStudents = useMemo(() => {
     const q = logsStudentSearch.trim().toLowerCase();
@@ -380,13 +419,8 @@ export function AttendancePage() {
   }, [uniqueLogStudents, logsStudentSearch]);
 
   const visibleLogs = useMemo(() => {
-    const base = isAdmin
-      ? attendance
-      : isCoach
-        ? attendance.filter((a) => a.coach_id === coachId)
-        : attendance.filter((a) => a.student_id === studentId);
     const q = logsStudentSearch.trim().toLowerCase();
-    return base
+    return scopedAttendance
       .filter((l) => {
         const matchStatus = statusFilter === 'all' || l.status === statusFilter;
         const matchMonth = !isAdmin || !logsMonth || l.session_date.startsWith(logsMonth);
@@ -414,13 +448,10 @@ export function AttendancePage() {
         return b.session_date.localeCompare(a.session_date);
       });
   }, [
-    attendance,
+    scopedAttendance,
     students,
     isAdmin,
-    isCoach,
     isStudent,
-    coachId,
-    studentId,
     statusFilter,
     logsMonth,
     logsCoachFilter,
@@ -445,7 +476,11 @@ export function AttendancePage() {
   );
 
   const payrollSummary = useMemo(() => {
-    const targetCoaches = isAdmin ? coaches : coaches.filter((c) => c.id === coachId);
+    const targetCoaches = isAdmin
+      ? coaches
+      : coachId
+        ? coaches.filter((c) => c.id === coachId)
+        : [];
     return targetCoaches.map((c) => {
       const logs = attendance.filter(
         (a) => a.coach_id === c.id && a.session_date.startsWith(payrollMonth),

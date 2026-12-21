@@ -60,8 +60,92 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (isDemoMode || !client) return;
 
     let mounted = true;
-    setLoading(true);
 
+    const resolveSessionProfile = async (sessionUser: {
+      id: string;
+      email?: string | null;
+      user_metadata?: Record<string, unknown>;
+    }) => {
+      const emailLower = (sessionUser.email ?? '').trim().toLowerCase();
+      const { data: profile } = await client
+        .from('profiles')
+        .select('*')
+        .eq('id', sessionUser.id)
+        .maybeSingle();
+
+      const mappedAdmin = ADMIN_EMAIL_MAP[emailLower];
+      const baseProfile: Profile = profile
+        ? (profile as Profile)
+        : mappedAdmin ?? {
+            id: sessionUser.id,
+            email: sessionUser.email ?? '',
+            full_name:
+              (sessionUser.user_metadata?.full_name as string | undefined) ??
+              (sessionUser.user_metadata?.name as string | undefined) ??
+              sessionUser.email ??
+              'Member',
+            role: (sessionUser.user_metadata?.role as UserRole) ?? 'student',
+            timezone: 'Asia/Kolkata',
+            is_active: true,
+            created_at: new Date().toISOString(),
+          };
+
+      let linkedCoachId: string | null = baseProfile.linked_coach_id ?? null;
+      let linkedStudentId: string | null = baseProfile.linked_student_id ?? null;
+
+      if (baseProfile.role === 'coach') {
+        // 1. Match by profile_id first
+        const { data: coachByProfile } = await client
+          .from('coaches')
+          .select('id, profile_id')
+          .eq('profile_id', sessionUser.id)
+          .maybeSingle();
+
+        if (coachByProfile?.id) {
+          linkedCoachId = coachByProfile.id as string;
+        } else if (emailLower) {
+          // 2. Fallback: match by email (case-insensitive)
+          const { data: coachByEmail } = await client
+            .from('coaches')
+            .select('id, profile_id')
+            .ilike('email', emailLower)
+            .maybeSingle();
+
+          if (coachByEmail?.id) {
+            linkedCoachId = coachByEmail.id as string;
+          }
+        }
+      } else if (baseProfile.role === 'student') {
+        const { data: stuByProfile } = await client
+          .from('students')
+          .select('id')
+          .eq('profile_id', sessionUser.id)
+          .maybeSingle();
+
+        if (stuByProfile?.id) {
+          linkedStudentId = stuByProfile.id as string;
+        } else if (emailLower) {
+          const { data: stuByEmail } = await client
+            .from('students')
+            .select('id')
+            .ilike('email', emailLower)
+            .maybeSingle();
+
+          if (stuByEmail?.id) {
+            linkedStudentId = stuByEmail.id as string;
+          }
+        }
+      }
+
+      if (!mounted) return;
+      setUser({
+        ...baseProfile,
+        linked_coach_id: linkedCoachId,
+        linked_student_id: linkedStudentId,
+      });
+    };
+
+    setLoading(true);
     client.auth
       .getSession()
       .then(async ({ data }) => {
@@ -72,39 +156,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setLoading(false);
           return;
         }
-        const { data: profile } = await client
-          .from('profiles')
-          .select('*')
-          .eq('id', sessionUser.id)
-          .single();
-
-        if (!mounted) return;
-        if (profile) {
-          setUser(profile as Profile);
-        } else {
-          const emailLower = (sessionUser.email ?? '').toLowerCase();
-          const mappedAdmin = ADMIN_EMAIL_MAP[emailLower];
-          setUser(
-            mappedAdmin ?? {
-              id: sessionUser.id,
-              email: sessionUser.email ?? '',
-              full_name: sessionUser.user_metadata?.full_name ?? sessionUser.email ?? 'Member',
-              role: (sessionUser.user_metadata?.role as UserRole) ?? 'student',
-              timezone: 'Asia/Kolkata',
-              is_active: true,
-              created_at: new Date().toISOString(),
-            },
-          );
-        }
-        setLoading(false);
+        await resolveSessionProfile(sessionUser);
+        if (mounted) setLoading(false);
       })
       .catch(() => {
         if (mounted) setLoading(false);
       });
 
-    const { data: listener } = client.auth.onAuthStateChange((_event, session) => {
+    const { data: listener } = client.auth.onAuthStateChange((event, session) => {
       if (!session?.user) {
         setUser(null);
+      } else if (event === 'SIGNED_IN') {
+        void resolveSessionProfile(session.user);
       }
     });
 

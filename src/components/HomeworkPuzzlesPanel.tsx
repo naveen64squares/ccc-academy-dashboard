@@ -63,13 +63,18 @@ export function HomeworkPuzzlesPanel() {
   const isAdmin = user?.role === 'master_admin';
   const isCoach = user?.role === 'coach';
   const isStudent = user?.role === 'student';
-  const coachId = user?.linked_coach_id ?? 'coach-1';
-  const studentId = user?.linked_student_id ?? 'stu-1';
+  const coachId = user?.linked_coach_id ?? null;
+  const studentId = user?.linked_student_id ?? null;
   const canAssign = isAdmin || isCoach;
 
   const assignableStudents = useMemo(
     () =>
-      (isAdmin ? students : students.filter((s) => s.assigned_coach_id === coachId)).sort((a, b) =>
+      (isAdmin
+        ? students
+        : coachId
+          ? students.filter((s) => s.assigned_coach_id === coachId)
+          : []
+      ).sort((a, b) =>
         a.full_name.localeCompare(b.full_name, undefined, { sensitivity: 'base' }),
       ),
     [students, isAdmin, coachId],
@@ -78,13 +83,14 @@ export function HomeworkPuzzlesPanel() {
   const scopedPuzzles = useMemo(() => {
     if (isAdmin) return homeworkPuzzles;
     if (isCoach) {
+      if (!coachId) return [];
       return homeworkPuzzles.filter((p) => {
         if (p.coach_id === coachId) return true;
         const stu = students.find((s) => s.id === p.student_id);
         return stu?.assigned_coach_id === coachId;
       });
     }
-    return homeworkPuzzles.filter((p) => p.student_id === studentId);
+    return studentId ? homeworkPuzzles.filter((p) => p.student_id === studentId) : [];
   }, [homeworkPuzzles, isAdmin, isCoach, coachId, studentId, students]);
 
   const [studentFilter, setStudentFilter] = useState('all');

@@ -32,26 +32,38 @@ export function HomeworkPage() {
   const isAdmin = user?.role === 'master_admin';
   const isCoach = user?.role === 'coach';
   const isStudent = user?.role === 'student';
-  const coachId = user?.linked_coach_id ?? 'coach-1';
-  const studentId = user?.linked_student_id ?? 'stu-1';
+  const coachId = user?.linked_coach_id ?? null;
+  const studentId = user?.linked_student_id ?? null;
 
   const [activeTab, setActiveTab] = useState<'submissions' | 'puzzles'>('submissions');
 
   const scopedHomework = isAdmin
     ? homework
     : isCoach
-      ? homework.filter((h) => h.coach_id === coachId)
-      : homework.filter((h) => h.student_id === studentId);
+      ? coachId
+        ? homework.filter((h) => {
+            if (h.coach_id === coachId) return true;
+            const stu = students.find((s) => s.id === h.student_id);
+            return stu?.assigned_coach_id === coachId;
+          })
+        : []
+      : studentId
+        ? homework.filter((h) => h.student_id === studentId)
+        : [];
 
   const scopedPuzzlesCount = isAdmin
     ? homeworkPuzzles.length
     : isCoach
-      ? homeworkPuzzles.filter((p) => {
-          if (p.coach_id === coachId) return true;
-          const stu = students.find((s) => s.id === p.student_id);
-          return stu?.assigned_coach_id === coachId;
-        }).length
-      : homeworkPuzzles.filter((p) => p.student_id === studentId).length;
+      ? coachId
+        ? homeworkPuzzles.filter((p) => {
+            if (p.coach_id === coachId) return true;
+            const stu = students.find((s) => s.id === p.student_id);
+            return stu?.assigned_coach_id === coachId;
+          }).length
+        : 0
+      : studentId
+        ? homeworkPuzzles.filter((p) => p.student_id === studentId).length
+        : 0;
 
   const [statusFilter, setStatusFilter] = useState<'all' | HomeworkStatus>('all');
   const visibleHomework = scopedHomework.filter(
@@ -108,10 +120,11 @@ export function HomeworkPage() {
       setFileError(`File size must be ${MAX_FILE_SIZE_MB} MB or smaller.`);
       return;
     }
+    if (!studentId) return;
     const stu = students.find((s) => s.id === studentId);
     submitHomework({
       student_id: studentId,
-      coach_id: stu?.assigned_coach_id ?? 'coach-1',
+      coach_id: stu?.assigned_coach_id ?? null,
       title: uploadForm.title.trim(),
       drive_file_url: uploadForm.drive_file_url.trim() || DRIVE_SUBMISSION_FOLDER,
       drive_file_name: uploadForm.drive_file_name.trim() || 'homework_attachment',
