@@ -83,6 +83,44 @@ export function DashboardPage() {
           )
         : 100;
 
+    // Personal Coach Earnings for the current month (strictly scoped to this coach only)
+    const currentMonthKey = new Date().toISOString().slice(0, 7);
+    const currentMonthLabel = new Intl.DateTimeFormat('en-IN', {
+      month: 'long',
+      year: 'numeric',
+    }).format(new Date());
+    const myCoachRecord = coachId ? coaches.find((c) => c.id === coachId) ?? null : null;
+    const myMonthLogs = coachId
+      ? attendance.filter(
+          (a) => a.coach_id === coachId && a.session_date.startsWith(currentMonthKey),
+        )
+      : [];
+    const myMonthPresent = myMonthLogs.filter((l) => l.status === 'present').length;
+    const myLoggedCoachFees = myMonthLogs.reduce((sum, l) => sum + (Number(l.coach_fee) || 0), 0);
+    const myPricedSessions = myMonthLogs.filter((l) => Number(l.coach_fee) > 0).length;
+    const myRate = myCoachRecord?.hourly_or_monthly_rate ?? null;
+    const myHasFixedRate = myRate !== null && !Number.isNaN(myRate) && myRate > 0;
+    const myRateBasedPayout =
+      myCoachRecord && myHasFixedRate
+        ? myCoachRecord.rate_type === 'monthly'
+          ? myCoachRecord.active
+            ? myRate
+            : 0
+          : myMonthPresent * myRate
+        : 0;
+    const myTotalEarned = myLoggedCoachFees > 0 ? myLoggedCoachFees : myRateBasedPayout;
+    const myPaidOut = 0;
+    const myPendingPayout = Math.max(0, myTotalEarned - myPaidOut);
+    const myCurrency = myCoachRecord?.currency ?? 'INR';
+    const myRateLabel =
+      myLoggedCoachFees > 0
+        ? `${myPricedSessions} priced session${myPricedSessions === 1 ? '' : 's'}`
+        : myHasFixedRate && myCoachRecord
+          ? myCoachRecord.rate_type === 'monthly'
+            ? `${formatCurrency(myRate!, myCurrency)}/month retainer`
+            : `${formatCurrency(myRate!, myCurrency)}/session`
+          : 'Per-class fee (no fees logged yet)';
+
     return (
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -131,6 +169,62 @@ export function DashboardPage() {
             icon={BookOpen}
             accent="amber"
           />
+        </div>
+
+        {/* Personal Monthly Earnings Summary (Coach Only — no student fees or other coaches' data) */}
+        <div className="card p-5 border-l-4 border-l-gold-500">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <div>
+              <h3 className="text-sm font-semibold text-navy-900">
+                My Earnings — {currentMonthLabel}
+              </h3>
+              <p className="text-xs text-slate-500">
+                Calculated live from your logged attendance sessions and payout rate.
+              </p>
+            </div>
+            <Link to="/attendance" className="text-xs font-semibold text-gold-700 hover:underline">
+              View Attendance &amp; Earnings →
+            </Link>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="rounded-xl bg-slate-50 p-3.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                Classes Conducted
+              </p>
+              <p className="mt-1 text-xl font-bold text-navy-900">{myMonthPresent}</p>
+              <p className="text-[11px] text-slate-500">Present this month</p>
+            </div>
+            <div className="rounded-xl bg-slate-50 p-3.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                Rate / Model
+              </p>
+              <p className="mt-1 text-sm font-bold text-navy-900 truncate" title={myRateLabel}>
+                {myRateLabel}
+              </p>
+              <p className="text-[11px] text-slate-500">Your payout terms</p>
+            </div>
+            <div className="rounded-xl bg-gold-50/70 p-3.5 ring-1 ring-inset ring-gold-200/70">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-gold-800">
+                Total Earned This Month
+              </p>
+              <p className="mt-1 text-xl font-bold text-gold-800">
+                {formatCurrency(myTotalEarned, myCurrency)}
+              </p>
+              <p className="text-[11px] text-gold-700">Live from Supabase</p>
+            </div>
+            <div className="rounded-xl bg-slate-50 p-3.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                Paid Out vs. Pending
+              </p>
+              <p className="mt-1 text-sm font-bold text-navy-900">
+                {formatCurrency(myPendingPayout, myCurrency)}{' '}
+                <span className="text-[11px] font-medium text-amber-700">pending</span>
+              </p>
+              <p className="text-[11px] text-emerald-700 font-medium">
+                Paid out: {formatCurrency(myPaidOut, myCurrency)}
+              </p>
+            </div>
+          </div>
         </div>
 
         <div className="grid gap-6 lg:grid-cols-12">

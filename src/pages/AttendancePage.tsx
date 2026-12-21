@@ -491,18 +491,52 @@ export function AttendancePage() {
       ).length;
       const rescheduled = logs.filter((l) => l.status === 'rescheduled').length;
       const holiday = logs.filter((l) => l.status === 'holiday').length;
+      const loggedCoachFees = logs.reduce((sum, l) => sum + (Number(l.coach_fee) || 0), 0);
+      const pricedSessions = logs.filter((l) => Number(l.coach_fee) > 0).length;
       const rate = c.hourly_or_monthly_rate;
-      const estPayout =
-        rate === null || rate === undefined || Number.isNaN(rate)
-          ? 0
-          : c.rate_type === 'monthly'
-            ? c.active
-              ? rate
-              : 0
-            : present * rate;
-      return { coach: c, present, absent, rescheduled, holiday, estPayout };
+      const hasFixedRate = rate !== null && rate !== undefined && !Number.isNaN(rate) && rate > 0;
+      const rateBasedPayout = !hasFixedRate
+        ? 0
+        : c.rate_type === 'monthly'
+          ? c.active
+            ? rate
+            : 0
+          : present * rate;
+      // Prefer logged per-class coach_fee sums when entered; otherwise use retainer/hourly rate
+      const estPayout = loggedCoachFees > 0 ? loggedCoachFees : rateBasedPayout;
+      const payoutSource =
+        loggedCoachFees > 0
+          ? `${pricedSessions} priced session${pricedSessions === 1 ? '' : 's'}`
+          : hasFixedRate
+            ? c.rate_type === 'monthly'
+              ? 'Monthly retainer'
+              : `${present} × ${formatCurrency(rate, c.currency)}`
+            : 'No class fees logged yet';
+      const paidOut = 0; // Placeholder until coach_payouts settlement ledger is added
+      const pendingPayout = Math.max(0, estPayout - paidOut);
+      return {
+        coach: c,
+        present,
+        absent,
+        rescheduled,
+        holiday,
+        loggedCoachFees,
+        pricedSessions,
+        estPayout,
+        payoutSource,
+        paidOut,
+        pendingPayout,
+      };
     });
   }, [coaches, attendance, payrollMonth, isAdmin, coachId]);
+
+  const payrollMonthLabel = useMemo(() => {
+    const [y, m] = payrollMonth.split('-').map(Number);
+    if (!y || !m) return payrollMonth;
+    return new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric' }).format(
+      new Date(y, m - 1, 1),
+    );
+  }, [payrollMonth]);
 
   // Modal balance delta preview
   const editStudent = editingLog ? students.find((s) => s.id === editingLog.student_id) : null;
@@ -568,7 +602,7 @@ export function AttendancePage() {
               }`}
             >
               <Wallet className="h-3.5 w-3.5" />
-              Coach Payroll
+              {isCoach ? 'My Earnings' : 'Coach Payroll'}
             </button>
             </div>
           </div>
@@ -1196,12 +1230,14 @@ export function AttendancePage() {
         </div>
       )}
 
-      {/* TAB 3: COACH SESSION LOGS FOR MONTHLY PAYROLL */}
+      {/* TAB 3: COACH SESSION LOGS FOR MONTHLY PAYROLL (Coach sees ONLY own earnings) */}
       {canLog && activeTab === 'payroll' && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-slate-500">
-              Aggregated from attendance logs for monthly coach payout &amp; retainer verification.
+              {isCoach
+                ? `Your personal earnings & class summary for ${payrollMonthLabel} (only visible to you and academy admins).`
+                : 'Aggregated from attendance logs for monthly coach payout & retainer verification.'}
             </p>
             <input
               type="month"
@@ -1211,59 +1247,130 @@ export function AttendancePage() {
             />
           </div>
 
-          <div className="card overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  <tr>
-                    <th className="px-5 py-3.5">Coach</th>
-                    <th className="px-4 py-3.5">Rate Model</th>
-                    <th className="px-4 py-3.5 text-center">Present</th>
-                    <th className="px-4 py-3.5 text-center">Absent</th>
-                    <th className="px-4 py-3.5 text-center">Rescheduled</th>
-                    <th className="px-4 py-3.5 text-center">Holiday</th>
-                    <th className="px-5 py-3.5 text-right">Est. Payout</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {payrollSummary.map((row) => (
-                    <tr key={row.coach.id} className="hover:bg-slate-50/70">
-                      <td className="px-5 py-3.5">
-                        <div className="font-semibold text-navy-900">
-                          {row.coach.title ? `${row.coach.title} ` : ''}
-                          {row.coach.name}
-                        </div>
-                        <div className="text-[11px] text-slate-500">
-                          {row.coach.active ? 'Active' : 'Inactive'}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3.5 text-xs text-slate-600">
-                        {row.coach.hourly_or_monthly_rate === null
-                          ? 'Varies by class'
-                          : `${formatCurrency(row.coach.hourly_or_monthly_rate, row.coach.currency)}${row.coach.rate_type === 'hourly' ? '/session' : '/month'}`}
-                      </td>
-                      <td className="px-4 py-3.5 text-center font-semibold text-emerald-700">
-                        {row.present}
-                      </td>
-                      <td className="px-4 py-3.5 text-center text-slate-600">{row.absent}</td>
-                      <td className="px-4 py-3.5 text-center text-slate-600">{row.rescheduled}</td>
-                      <td className="px-4 py-3.5 text-center text-slate-600">{row.holiday}</td>
-                      <td className="px-5 py-3.5 text-right font-bold whitespace-nowrap">
-                        {row.coach.hourly_or_monthly_rate === null ? (
-                          <span className="text-xs font-medium text-slate-500">Varies by class</span>
-                        ) : (
-                          <span className="inline-flex items-center gap-0.5 text-gold-700">
-                            <IndianRupee className="h-3.5 w-3.5" />
-                            {row.estPayout.toLocaleString('en-IN')}
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          {isCoach && payrollSummary[0] && (
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              <div className="card p-4 border-l-4 border-l-navy-900">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Classes Conducted
+                </p>
+                <p className="mt-1 text-2xl font-bold text-navy-900">
+                  {payrollSummary[0].present}
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  Present sessions in {payrollMonthLabel}
+                </p>
+              </div>
+              <div className="card p-4 border-l-4 border-l-slate-400">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Payout Rate / Model
+                </p>
+                <p className="mt-1 text-lg font-bold text-navy-900">
+                  {payrollSummary[0].coach.hourly_or_monthly_rate === null
+                    ? 'Per-class fee'
+                    : `${formatCurrency(payrollSummary[0].coach.hourly_or_monthly_rate, payrollSummary[0].coach.currency)}${payrollSummary[0].coach.rate_type === 'hourly' ? '/session' : '/mo'}`}
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  {payrollSummary[0].payoutSource}
+                </p>
+              </div>
+              <div className="card p-4 border-l-4 border-l-gold-500">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Total Earned ({payrollMonthLabel})
+                </p>
+                <p className="mt-1 text-2xl font-bold text-gold-700">
+                  {formatCurrency(payrollSummary[0].estPayout, payrollSummary[0].coach.currency)}
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  Live from logged attendance
+                </p>
+              </div>
+              <div className="card p-4 border-l-4 border-l-emerald-500">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Paid Out vs. Pending
+                </p>
+                <p className="mt-1 text-lg font-bold text-navy-900">
+                  {formatCurrency(payrollSummary[0].pendingPayout, payrollSummary[0].coach.currency)}{' '}
+                  <span className="text-xs font-medium text-amber-700">pending</span>
+                </p>
+                <p className="mt-0.5 text-[11px] text-emerald-700 font-medium">
+                  Paid out: {formatCurrency(payrollSummary[0].paidOut, payrollSummary[0].coach.currency)}
+                </p>
+              </div>
             </div>
-          </div>
+          )}
+
+          {isCoach && payrollSummary.length === 0 ? (
+            <div className="card p-8 text-center text-xs text-slate-500">
+              Your coach profile is not linked yet. Please ask an academy admin to link your login
+              email to your coach record.
+            </div>
+          ) : (
+            <div className="card overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    <tr>
+                      <th className="px-5 py-3.5">Coach</th>
+                      <th className="px-4 py-3.5">Rate Model</th>
+                      <th className="px-4 py-3.5 text-center">Present</th>
+                      <th className="px-4 py-3.5 text-center">Absent</th>
+                      <th className="px-4 py-3.5 text-center">Rescheduled</th>
+                      <th className="px-4 py-3.5 text-center">Holiday</th>
+                      <th className="px-4 py-3.5 text-right">Earned</th>
+                      <th className="px-5 py-3.5 text-right">Pending Payout</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {payrollSummary.map((row) => (
+                      <tr key={row.coach.id} className="hover:bg-slate-50/70">
+                        <td className="px-5 py-3.5">
+                          <div className="font-semibold text-navy-900">
+                            {row.coach.title ? `${row.coach.title} ` : ''}
+                            {row.coach.name}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {row.coach.active ? 'Active' : 'Inactive'}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3.5 text-xs text-slate-600">
+                          <div>
+                            {row.coach.hourly_or_monthly_rate === null
+                              ? 'Varies by class'
+                              : `${formatCurrency(row.coach.hourly_or_monthly_rate, row.coach.currency)}${row.coach.rate_type === 'hourly' ? '/session' : '/month'}`}
+                          </div>
+                          <div className="text-[10px] text-slate-400">{row.payoutSource}</div>
+                        </td>
+                        <td className="px-4 py-3.5 text-center font-semibold text-emerald-700">
+                          {row.present}
+                        </td>
+                        <td className="px-4 py-3.5 text-center text-slate-600">{row.absent}</td>
+                        <td className="px-4 py-3.5 text-center text-slate-600">{row.rescheduled}</td>
+                        <td className="px-4 py-3.5 text-center text-slate-600">{row.holiday}</td>
+                        <td className="px-4 py-3.5 text-right font-bold whitespace-nowrap">
+                          {row.estPayout === 0 && row.coach.hourly_or_monthly_rate === null ? (
+                            <span className="text-xs font-medium text-slate-500">₹0</span>
+                          ) : (
+                            <span className="inline-flex items-center gap-0.5 text-gold-700">
+                              <IndianRupee className="h-3.5 w-3.5" />
+                              {row.estPayout.toLocaleString('en-IN')}
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-5 py-3.5 text-right text-xs whitespace-nowrap">
+                          <div className="font-semibold text-navy-900">
+                            {formatCurrency(row.pendingPayout, row.coach.currency)}
+                          </div>
+                          <div className="text-[10px] text-emerald-700">
+                            Paid: {formatCurrency(row.paidOut, row.coach.currency)}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
