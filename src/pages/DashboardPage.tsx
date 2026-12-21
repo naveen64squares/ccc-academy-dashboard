@@ -30,20 +30,26 @@ import { StatCard } from '../components/StatCard';
 import { StatusBadge } from '../components/StatusBadge';
 import { useAcademyData } from '../context/AcademyDataContext';
 import { useAuth } from '../context/AuthContext';
-import { CLASS_TYPE_DISTRIBUTION, MONTHLY_REVENUE_SERIES } from '../data/mockData';
 import {
   ATTENDANCE_STATUS_LABELS,
   buildWhatsAppReminderUrl,
   CLASS_TYPE_LABELS,
   formatCurrency,
   formatDate,
-  formatINRCompact,
   LEAD_STAGE_LABELS,
 } from '../lib/format';
+import type { ClassType } from '../types/database';
+
+const CLASS_TYPE_COLORS: Record<string, string> = {
+  offline_group: '#0f172a',
+  online_group_8: '#d4941a',
+  online_group_4: '#0d9488',
+  one_on_one: '#3b82f6',
+};
 
 export function DashboardPage() {
   const { user } = useAuth();
-  const { students, coaches, batches, attendance, payments, homework, leads, settings } =
+  const { students, coaches, batches, attendance, payments, invoices, homework, leads, settings } =
     useAcademyData();
 
   if (!user) return null;
@@ -437,10 +443,62 @@ export function DashboardPage() {
     );
   }
 
-  // MASTER ADMIN DASHBOARD
-  const paidRevenueINR = payments
-    .filter((p) => p.status === 'paid')
-    .reduce((sum, p) => sum + p.inr_equivalent, 0);
+  // MASTER ADMIN DASHBOARD (100% live Supabase data — no hardcoded/mock stats)
+  const currentMonthKey = new Date().toISOString().slice(0, 7);
+
+  // Aggregate real paid transactions across both invoices & payments
+  const paidEntries = [
+    ...invoices
+      .filter((inv) => inv.status === 'paid')
+      .map((inv) => ({
+        date: (inv.paid_at ?? inv.created_at).slice(0, 7),
+        amountINR: Number(inv.inr_equivalent || inv.total_amount) || 0,
+      })),
+    ...payments
+      .filter((p) => p.status === 'paid')
+      .map((p) => ({
+        date: (p.paid_at ?? p.created_at).slice(0, 7),
+        amountINR: Number(p.inr_equivalent) || 0,
+      })),
+  ];
+
+  const currentMonthEntries = paidEntries.filter((e) => e.date === currentMonthKey);
+  const currentMonthRevenueINR = currentMonthEntries.reduce((sum, e) => sum + e.amountINR, 0);
+  const currentMonthPaidCount = currentMonthEntries.length;
+
+  const monthlyTotalsMap = new Map<string, number>();
+  for (const entry of paidEntries) {
+    if (!entry.date) continue;
+    monthlyTotalsMap.set(entry.date, (monthlyTotalsMap.get(entry.date) ?? 0) + entry.amountINR);
+  }
+  const revenueTrendData = Array.from(monthlyTotalsMap.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([ym, revenueINR]) => {
+      const [y, m] = ym.split('-').map(Number);
+      const label =
+        y && m
+          ? new Intl.DateTimeFormat('en-IN', { month: 'short', year: '2-digit' }).format(
+              new Date(y, m - 1, 1),
+            )
+          : ym;
+      return { month: label, revenueINR: Math.round(revenueINR) };
+    });
+
+  // Dynamic enrollment breakdown from real public.students rows
+  const classCountMap = new Map<string, number>();
+  for (const s of students) {
+    const key = s.class_type || 'one_on_one';
+    classCountMap.set(key, (classCountMap.get(key) ?? 0) + 1);
+  }
+  const fallbackColors = ['#0f172a', '#d4941a', '#0d9488', '#3b82f6', '#6366f1', '#ec4899'];
+  const classTypeDistribution = Array.from(classCountMap.entries())
+    .map(([key, count], idx) => ({
+      name: CLASS_TYPE_LABELS[key as ClassType] ?? key,
+      count,
+      color: CLASS_TYPE_COLORS[key] ?? fallbackColors[idx % fallbackColors.length],
+    }))
+    .sort((a, b) => b.count - a.count);
+
   const renewalsNeeded = students
     .filter((s) => s.balance_classes <= 2)
     .sort((a, b) => a.balance_classes - b.balance_classes);
@@ -488,9 +546,8 @@ export function DashboardPage() {
         />
         <StatCard
           label="Monthly Revenue (INR)"
-          value={formatINRCompact(980000)}
-          trend="+7.7%"
-          subtext={`${formatCurrency(paidRevenueINR)} recent sample`}
+          value={formatCurrency(currentMonthRevenueINR, 'INR')}
+          subtext={`${currentMonthPaidCount} paid invoice${currentMonthPaidCount === 1 ? '' : 's'} this month`}
           icon={IndianRupee}
           accent="gold"
         />
@@ -519,77 +576,106 @@ export function DashboardPage() {
           <div className="flex items-center justify-between mb-4">
             <div>
               <h3 className="text-sm font-semibold text-navy-900">
-                Revenue Trend (INR Lakhs, Multi-Currency Consolidated)
+                Revenue Trend (INR, Multi-Currency Consolidated)
               </h3>
-              <p className="text-xs text-slate-500">INR · USD · GBP · SGD · AED normalized to INR</p>
+              <p className="text-xs text-slate-500">Live paid invoices &amp; payments normalized to INR</p>
             </div>
-            <StatusBadge label="Target: ₹20L/mo" tone="gold" />
           </div>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={MONTHLY_REVENUE_SERIES} margin={{ top: 10, right: 12, left: -12, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="goldArea" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#d4941a" stopOpacity={0.35} />
-                    <stop offset="95%" stopColor="#d4941a" stopOpacity={0.02} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                <XAxis dataKey="month" tick={{ fontSize: 12, fill: '#64748b' }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fontSize: 12, fill: '#64748b' }} axisLine={false} tickLine={false} unit="L" />
-                <Tooltip
-                  formatter={(value: number) => [`₹${value.toFixed(1)} Lakhs`, 'Revenue']}
-                  contentStyle={{
-                    borderRadius: '10px',
-                    border: '1px solid #e2e8f0',
-                    fontSize: '12px',
-                  }}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="inrLakhs"
-                  stroke="#d4941a"
-                  strokeWidth={2.5}
-                  fill="url(#goldArea)"
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
+          {revenueTrendData.length === 0 ? (
+            <div className="flex h-64 flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-6 text-center">
+              <IndianRupee className="mb-2 h-7 w-7 text-slate-300" />
+              <p className="text-sm font-semibold text-navy-900">No recorded payment history yet</p>
+              <p className="mt-1 max-w-sm text-xs text-slate-500">
+                Mark an invoice as paid or record a payment in Payments &amp; Fees to display your live
+                monthly revenue trend.
+              </p>
+            </div>
+          ) : (
+            <div className="h-64">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={revenueTrendData} margin={{ top: 10, right: 12, left: 4, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="goldArea" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#d4941a" stopOpacity={0.35} />
+                      <stop offset="95%" stopColor="#d4941a" stopOpacity={0.02} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                  <XAxis dataKey="month" tick={{ fontSize: 12, fill: '#64748b' }} axisLine={false} tickLine={false} />
+                  <YAxis
+                    tick={{ fontSize: 11, fill: '#64748b' }}
+                    axisLine={false}
+                    tickLine={false}
+                    tickFormatter={(v: number) =>
+                      v >= 100000 ? `₹${(v / 100000).toFixed(1)}L` : `₹${v.toLocaleString('en-IN')}`
+                    }
+                  />
+                  <Tooltip
+                    formatter={(value: number) => [formatCurrency(value, 'INR'), 'Collected']}
+                    contentStyle={{
+                      borderRadius: '10px',
+                      border: '1px solid #e2e8f0',
+                      fontSize: '12px',
+                    }}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="revenueINR"
+                    stroke="#d4941a"
+                    strokeWidth={2.5}
+                    fill="url(#goldArea)"
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          )}
         </div>
 
         <div className="card p-5 lg:col-span-4">
           <h3 className="text-sm font-semibold text-navy-900">Enrollment by Class Type</h3>
-          <p className="text-xs text-slate-500 mb-3">300 students across 5 formats</p>
-          <div className="h-44">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie
-                  data={CLASS_TYPE_DISTRIBUTION}
-                  dataKey="count"
-                  nameKey="name"
-                  innerRadius={48}
-                  outerRadius={72}
-                  paddingAngle={2}
-                >
-                  {CLASS_TYPE_DISTRIBUTION.map((entry) => (
-                    <Cell key={entry.name} fill={entry.color} />
-                  ))}
-                </Pie>
-                <Tooltip contentStyle={{ borderRadius: '8px', fontSize: '12px' }} />
-              </PieChart>
-            </ResponsiveContainer>
-          </div>
-          <div className="mt-2 space-y-1.5">
-            {CLASS_TYPE_DISTRIBUTION.map((item) => (
-              <div key={item.name} className="flex items-center justify-between text-xs">
-                <span className="flex items-center gap-2 text-slate-600">
-                  <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: item.color }} />
-                  {item.name}
-                </span>
-                <span className="font-semibold text-navy-900">{item.count}</span>
+          <p className="text-xs text-slate-500 mb-3">
+            {students.length} student{students.length === 1 ? '' : 's'} across{' '}
+            {classTypeDistribution.length} format{classTypeDistribution.length === 1 ? '' : 's'}
+          </p>
+          {classTypeDistribution.length === 0 ? (
+            <div className="flex h-44 flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-4 text-center">
+              <Users className="mb-1.5 h-6 w-6 text-slate-300" />
+              <p className="text-xs font-medium text-slate-500">No students enrolled yet</p>
+            </div>
+          ) : (
+            <>
+              <div className="h-44">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={classTypeDistribution}
+                      dataKey="count"
+                      nameKey="name"
+                      innerRadius={48}
+                      outerRadius={72}
+                      paddingAngle={2}
+                    >
+                      {classTypeDistribution.map((entry) => (
+                        <Cell key={entry.name} fill={entry.color} />
+                      ))}
+                    </Pie>
+                    <Tooltip contentStyle={{ borderRadius: '8px', fontSize: '12px' }} />
+                  </PieChart>
+                </ResponsiveContainer>
               </div>
-            ))}
-          </div>
+              <div className="mt-2 space-y-1.5">
+                {classTypeDistribution.map((item) => (
+                  <div key={item.name} className="flex items-center justify-between text-xs">
+                    <span className="flex items-center gap-2 text-slate-600">
+                      <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: item.color }} />
+                      {item.name}
+                    </span>
+                    <span className="font-semibold text-navy-900">{item.count}</span>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       </div>
 
