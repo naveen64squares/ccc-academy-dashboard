@@ -3,7 +3,6 @@ import {
   ATTENDANCE_STATUS_LABELS,
   CLASS_TYPE_LABELS,
   formatDate,
-  formatTime12Hour,
   sanitizeWhatsAppPhone,
 } from './format';
 import type { AttendanceLog, Coach, CurrencyCode, Student } from '../types/database';
@@ -268,12 +267,11 @@ export async function downloadClassCompletionReportPdf({
 
   y += 20;
 
-  // Table Header
+  // Table Header (date-only for parent-facing report — no session time)
   const colIdxW = 12;
-  const colDateW = 34;
-  const colTimeW = 26;
-  const colStatusW = 28;
-  const colNotesW = contentW - (colIdxW + colDateW + colTimeW + colStatusW);
+  const colDateW = 40;
+  const colStatusW = 30;
+  const colNotesW = contentW - (colIdxW + colDateW + colStatusW);
 
   const drawTableHeader = (topY: number) => {
     doc.setFillColor(241, 245, 249);
@@ -285,9 +283,8 @@ export async function downloadClassCompletionReportPdf({
     doc.setTextColor(...SLATE_500);
     doc.text('#', marginX + 3, topY + 5.6);
     doc.text('SESSION DATE', marginX + colIdxW + 2, topY + 5.6);
-    doc.text('TIME', marginX + colIdxW + colDateW + 2, topY + 5.6);
-    doc.text('STATUS', marginX + colIdxW + colDateW + colTimeW + 2, topY + 5.6);
-    doc.text('NOTES', marginX + colIdxW + colDateW + colTimeW + colStatusW + 2, topY + 5.6);
+    doc.text('STATUS', marginX + colIdxW + colDateW + 2, topY + 5.6);
+    doc.text('NOTES', marginX + colIdxW + colDateW + colStatusW + 2, topY + 5.6);
   };
 
   drawTableHeader(y);
@@ -334,21 +331,17 @@ export async function downloadClassCompletionReportPdf({
       doc.setTextColor(...NAVY);
       doc.text(formatDate(log.session_date), marginX + colIdxW + 2, y + 5.5);
 
-      doc.setFont('helvetica', 'normal');
-      doc.setTextColor(...SLATE_700);
-      doc.text(formatTime12Hour(log.session_time), marginX + colIdxW + colDateW + 2, y + 5.5);
-
       doc.setTextColor(...EMERALD_700);
       doc.setFont('helvetica', 'bold');
       doc.text(
         ATTENDANCE_STATUS_LABELS[log.status] ?? 'Present',
-        marginX + colIdxW + colDateW + colTimeW + 2,
+        marginX + colIdxW + colDateW + 2,
         y + 5.5,
       );
 
       doc.setFont('helvetica', 'normal');
       doc.setTextColor(...SLATE_700);
-      doc.text(wrappedNote, marginX + colIdxW + colDateW + colTimeW + colStatusW + 2, y + 5.5);
+      doc.text(wrappedNote, marginX + colIdxW + colDateW + colStatusW + 2, y + 5.5);
 
       y += rowH;
     });
@@ -748,10 +741,7 @@ export function buildCompletionWhatsAppUrl(params: {
   const datesList =
     params.completedLogs.length > 0
       ? params.completedLogs
-          .map((log, i) => {
-            const timePart = log.session_time ? ` (${formatTime12Hour(log.session_time)})` : '';
-            return `${i + 1}. ${formatDate(log.session_date)}${timePart}`;
-          })
+          .map((log, i) => `${i + 1}. ${formatDate(log.session_date)}`)
           .join('\n')
       : '(No completed dates logged yet)';
 
