@@ -19,6 +19,7 @@ import {
   Users,
 } from 'lucide-react';
 import { EmptyState } from '../components/EmptyState';
+import { ErrorBoundary } from '../components/ErrorBoundary';
 import { InviteUserModal, type InviteTarget } from '../components/InviteUserModal';
 import { Modal } from '../components/Modal';
 import { ReportInvoiceModal } from '../components/ReportInvoiceModal';
@@ -1209,15 +1210,20 @@ export function StudentsPage() {
         }}
       />
 
-      <ReportInvoiceModal
-        student={reportStudent}
-        coach={coaches.find((c) => c.id === reportStudent?.assigned_coach_id)}
-        onClose={() => setReportStudentId(null)}
-        onInvoiceCreated={(msg) => {
-          setToast(msg);
-          setTimeout(() => setToast(null), 5000);
-        }}
-      />
+      <ErrorBoundary
+        fallbackTitle="Could not open Report & Invoice modal"
+        onReset={() => setReportStudentId(null)}
+      >
+        <ReportInvoiceModal
+          student={reportStudent}
+          coach={coaches.find((c) => c.id === reportStudent?.assigned_coach_id)}
+          onClose={() => setReportStudentId(null)}
+          onInvoiceCreated={(msg) => {
+            setToast(msg);
+            setTimeout(() => setToast(null), 5000);
+          }}
+        />
+      </ErrorBoundary>
     </div>
   );
 }

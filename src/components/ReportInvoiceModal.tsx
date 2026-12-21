@@ -123,18 +123,19 @@ export function ReportInvoiceModal({
     setInvoiceNumber(generateInvoiceNumber(student));
     setIssueDate(todayStr);
     setDueDate(addDays(todayStr, 7));
-    setCurrency(student.currency);
+    setCurrency(student.currency || 'INR');
 
+    const safePlans = Array.isArray(feePlans) ? feePlans : [];
     const matchedPlan =
-      feePlans.find((f) => f.id === student.fee_plan_id) ??
-      feePlans.find((f) => f.class_type === student.class_type && f.currency === student.currency) ??
-      feePlans.find((f) => f.class_type === student.class_type);
+      safePlans.find((f) => f.id === student.fee_plan_id) ??
+      safePlans.find((f) => f.class_type === student.class_type && f.currency === student.currency) ??
+      safePlans.find((f) => f.class_type === student.class_type);
 
     const defaultAmount = matchedPlan
       ? matchedPlan.amount
       : student.currency === 'USD' && student.class_type === 'one_on_one'
         ? 75
-        : CLASS_TYPE_PRICING[student.class_type].defaultInr;
+        : CLASS_TYPE_PRICING[student.class_type]?.defaultInr ?? 3500;
 
     setAmount(String(defaultAmount));
     setDiscountPercent('0');
@@ -206,6 +207,13 @@ export function ReportInvoiceModal({
     return fetchedLogs.slice(0, size);
   }, [fetchedLogs, limitToPackage, packageSize]);
 
+  // IMPORTANT: Keep all hooks BEFORE any early return to satisfy Rules of Hooks!
+  const existingInvoice = useMemo(() => {
+    const invNo = (invoiceNumber ?? '').trim().toLowerCase();
+    if (!invNo || !Array.isArray(invoices)) return null;
+    return invoices.find((i) => (i?.invoice_number ?? '').toLowerCase() === invNo) ?? null;
+  }, [invoices, invoiceNumber]);
+
   if (!student) return null;
 
   const coachDisplay = coach
@@ -243,12 +251,6 @@ export function ReportInvoiceModal({
         dueDate,
       })
     : null;
-
-  const existingInvoice = useMemo(() => {
-    const invNo = invoiceNumber.trim().toLowerCase();
-    if (!invNo) return null;
-    return invoices.find((i) => i.invoice_number.toLowerCase() === invNo) ?? null;
-  }, [invoices, invoiceNumber]);
 
   const handleCreateInvoice = async () => {
     if (!student || creatingInvoice || existingInvoice) return;
