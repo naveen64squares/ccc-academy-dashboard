@@ -22,6 +22,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { InvoicesTrackerPanel } from '../components/InvoicesTrackerPanel';
 import { Modal } from '../components/Modal';
 import { StatCard } from '../components/StatCard';
 import { StatusBadge } from '../components/StatusBadge';
@@ -408,6 +409,9 @@ export function PaymentsPage() {
           {toast}
         </div>
       )}
+
+      {/* Created Invoices Tracker (wired to Students -> Create Invoice) */}
+      <InvoicesTrackerPanel />
 
       {/* 4 Required KPI Cards */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">

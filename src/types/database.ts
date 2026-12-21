@@ -30,6 +30,33 @@ export type PaymentMode =
 
 export type PaymentStatus = 'paid' | 'pending' | 'overdue' | 'refunded';
 
+export type InvoiceStatus = 'pending' | 'sent' | 'paid' | 'overdue';
+
+export interface InvoiceRecord {
+  id: string;
+  student_id: string;
+  student_name: string;
+  student_code?: string | null;
+  invoice_number: string;
+  subtotal: number;
+  discount_percent: number;
+  discount_amount: number;
+  total_amount: number;
+  currency: CurrencyCode;
+  inr_equivalent: number;
+  issued_date: string;
+  due_date: string;
+  sent_via_whatsapp: boolean;
+  status: InvoiceStatus;
+  paid_at?: string | null;
+  payment_mode?: PaymentMode | null;
+  transaction_ref?: string | null;
+  notes?: string | null;
+  created_by?: string | null;
+  created_at: string;
+  updated_at?: string;
+}
+
 export type HomeworkStatus = 'pending_review' | 'reviewed' | 'needs_revision';
 
 export type LeadStage =

@@ -13,6 +13,7 @@ import {
   MessageCircle,
   Pencil,
   Plus,
+  Receipt,
   Search,
   Send,
   Users,
@@ -832,6 +833,17 @@ export function StudentsPage() {
                                 WA
                               </a>
                             )}
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => setReportStudentId(s.id)}
+                                title={`Create & save invoice for ${s.full_name} in Payments & Fees`}
+                                className="inline-flex items-center gap-1 rounded-md bg-navy-900 px-2 py-1 text-[11px] font-semibold text-gold-300 transition-colors hover:bg-navy-800"
+                              >
+                                <Receipt className="h-3.5 w-3.5" />
+                                Create Invoice
+                              </button>
+                            )}
                             {canEditStudent(s) && (
                               <button
                                 type="button"
@@ -1201,6 +1213,10 @@ export function StudentsPage() {
         student={reportStudent}
         coach={coaches.find((c) => c.id === reportStudent?.assigned_coach_id)}
         onClose={() => setReportStudentId(null)}
+        onInvoiceCreated={(msg) => {
+          setToast(msg);
+          setTimeout(() => setToast(null), 5000);
+        }}
       />
     </div>
   );

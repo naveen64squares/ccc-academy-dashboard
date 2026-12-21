@@ -22,9 +22,11 @@ import type {
   HomeworkPuzzleStatus,
   HomeworkStatus,
   HomeworkSubmission,
+  InvoiceRecord,
   Lead,
   LeadStage,
   Payment,
+  PaymentMode,
   Puzzle,
   Student,
 } from '../types/database';
@@ -45,6 +47,8 @@ interface AcademyDataContextValue {
   feePlans: FeePlan[];
   attendance: AttendanceLog[];
   payments: Payment[];
+  invoices: InvoiceRecord[];
+  invoicesError: string | null;
   homework: HomeworkSubmission[];
   homeworkPuzzles: HomeworkPuzzle[];
   homeworkPuzzlesError: string | null;
@@ -123,6 +127,18 @@ interface AcademyDataContextValue {
     },
   ) => void;
   markPaymentPaid: (id: string) => void;
+  refreshInvoices: () => Promise<void>;
+  createInvoice: (
+    draft: Omit<
+      InvoiceRecord,
+      'id' | 'created_at' | 'updated_at' | 'paid_at' | 'payment_mode' | 'transaction_ref' | 'created_by'
+    >,
+  ) => Promise<{ error: string | null; invoice: InvoiceRecord | null; alreadyExists?: boolean }>;
+  markInvoiceSent: (id: string) => Promise<{ error: string | null }>;
+  markInvoicePaid: (
+    id: string,
+    details: { paid_at: string; payment_mode: PaymentMode; transaction_ref?: string | null },
+  ) => Promise<{ error: string | null }>;
   submitHomework: (hw: Omit<HomeworkSubmission, 'id' | 'submitted_at' | 'status'>) => void;
   reviewHomework: (id: string, status: HomeworkStatus, feedback: string) => void;
   addLead: (lead: Omit<Lead, 'id' | 'created_at'>) => void;
@@ -155,6 +171,8 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
     isLiveMode ? [] : INITIAL_ATTENDANCE,
   );
   const [payments, setPayments] = useState<Payment[]>(() => (isLiveMode ? [] : INITIAL_PAYMENTS));
+  const [invoices, setInvoices] = useState<InvoiceRecord[]>([]);
+  const [invoicesError, setInvoicesError] = useState<string | null>(null);
   const [homework, setHomework] = useState<HomeworkSubmission[]>(() =>
     isLiveMode ? [] : INITIAL_HOMEWORK,
   );
@@ -230,6 +248,8 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
       setFeePlans([]);
       setAttendance([]);
       setPayments([]);
+      setInvoices([]);
+      setInvoicesError(null);
       setHomework([]);
       setHomeworkPuzzles([]);
       setHomeworkPuzzlesError(null);
@@ -255,6 +275,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         feePlansRes,
         attendanceRes,
         paymentsRes,
+        invoicesRes,
         homeworkRes,
         homeworkPuzzlesRes,
         leadsRes,
@@ -266,6 +287,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         client.from('fee_plans').select('*').order('name', { ascending: true }),
         client.from('attendance_logs').select('*').order('session_date', { ascending: false }),
         client.from('payments').select('*').order('created_at', { ascending: false }),
+        client.from('invoices').select('*').order('created_at', { ascending: false }),
         client.from('homework_submissions').select('*').order('submitted_at', { ascending: false }),
         client.from('homework_puzzles').select('*').order('created_at', { ascending: false }),
         client.from('leads').select('*').order('created_at', { ascending: false }),
@@ -300,6 +322,14 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
       setFeePlans((feePlansRes.data as FeePlan[]) ?? []);
       setAttendance((attendanceRes.data as AttendanceLog[]) ?? []);
       setPayments((paymentsRes.data as Payment[]) ?? []);
+      if (invoicesRes.error) {
+        console.warn('[Supabase] invoices fetch:', invoicesRes.error.message);
+        setInvoicesError(invoicesRes.error.message);
+        setInvoices([]);
+      } else {
+        setInvoicesError(null);
+        setInvoices((invoicesRes.data as InvoiceRecord[]) ?? []);
+      }
       setHomework((homeworkRes.data as HomeworkSubmission[]) ?? []);
       if (homeworkPuzzlesRes.error) {
         console.warn('[Supabase] homework_puzzles fetch:', homeworkPuzzlesRes.error.message);
@@ -1420,6 +1450,181 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
     return { error: null };
   };
 
+  const refreshInvoices = useCallback(async () => {
+    const client = supabase;
+    if (!isLiveMode || !client) {
+      setInvoicesError(null);
+      return;
+    }
+    const { data, error } = await client
+      .from('invoices')
+      .select('*')
+      .order('created_at', { ascending: false });
+    if (error) {
+      console.error('[Supabase] Failed to fetch invoices:', error);
+      setInvoicesError(error.message);
+      setInvoices([]);
+      return;
+    }
+    setInvoicesError(null);
+    setInvoices((data as InvoiceRecord[]) ?? []);
+  }, [isLiveMode]);
+
+  const createInvoice = async (
+    draft: Omit<
+      InvoiceRecord,
+      'id' | 'created_at' | 'updated_at' | 'paid_at' | 'payment_mode' | 'transaction_ref' | 'created_by'
+    >,
+  ): Promise<{ error: string | null; invoice: InvoiceRecord | null; alreadyExists?: boolean }> => {
+    const cleanInvNo = draft.invoice_number.trim();
+    const existingLocal = invoices.find(
+      (inv) => inv.invoice_number.toLowerCase() === cleanInvNo.toLowerCase(),
+    );
+    if (existingLocal) {
+      return { error: null, invoice: existingLocal, alreadyExists: true };
+    }
+
+    const client = supabase;
+    if (isLiveMode && client) {
+      const payload = {
+        student_id: draft.student_id,
+        student_name: draft.student_name.trim(),
+        student_code: draft.student_code?.trim() || null,
+        invoice_number: cleanInvNo,
+        subtotal: Number(draft.subtotal) || 0,
+        discount_percent: Number(draft.discount_percent) || 0,
+        discount_amount: Number(draft.discount_amount) || 0,
+        total_amount: Number(draft.total_amount) || 0,
+        currency: draft.currency,
+        inr_equivalent: Number(draft.inr_equivalent) || 0,
+        issued_date: draft.issued_date,
+        due_date: draft.due_date,
+        sent_via_whatsapp: Boolean(draft.sent_via_whatsapp),
+        status: draft.status || 'pending',
+        notes: draft.notes?.trim() || null,
+        created_by: user?.id ?? null,
+      };
+
+      const { data, error } = await client
+        .from('invoices')
+        .insert([payload])
+        .select('*')
+        .single();
+
+      if (error) {
+        if (error.code === '23505') {
+          const { data: dupRow } = await client
+            .from('invoices')
+            .select('*')
+            .eq('invoice_number', cleanInvNo)
+            .maybeSingle();
+          if (dupRow) {
+            await refreshInvoices();
+            return { error: null, invoice: dupRow as InvoiceRecord, alreadyExists: true };
+          }
+        }
+        console.error('[Supabase] Failed to create invoice:', error, payload);
+        return { error: error.message, invoice: null };
+      }
+
+      const created = data as InvoiceRecord;
+      setInvoices((prev) => [created, ...prev.filter((i) => i.id !== created.id)]);
+      return { error: null, invoice: created };
+    }
+
+    const now = new Date().toISOString();
+    const created: InvoiceRecord = {
+      ...draft,
+      invoice_number: cleanInvNo,
+      id: uid('inv'),
+      paid_at: null,
+      payment_mode: null,
+      transaction_ref: null,
+      created_by: user?.id ?? null,
+      created_at: now,
+      updated_at: now,
+    };
+    setInvoices((prev) => [created, ...prev]);
+    return { error: null, invoice: created };
+  };
+
+  const markInvoiceSent = async (id: string): Promise<{ error: string | null }> => {
+    const target = invoices.find((i) => i.id === id);
+    const nextStatus =
+      target && (target.status === 'paid' || target.status === 'overdue')
+        ? target.status
+        : 'sent';
+
+    const client = supabase;
+    if (isLiveMode && client) {
+      const { error } = await client
+        .from('invoices')
+        .update({ sent_via_whatsapp: true, status: nextStatus })
+        .eq('id', id)
+        .select('*')
+        .single();
+      if (error) {
+        console.error('[Supabase] Failed to mark invoice sent:', error);
+        return { error: error.message };
+      }
+      setInvoices((prev) =>
+        prev.map((i) =>
+          i.id === id
+            ? { ...i, sent_via_whatsapp: true, status: nextStatus, updated_at: new Date().toISOString() }
+            : i,
+        ),
+      );
+      return { error: null };
+    }
+
+    setInvoices((prev) =>
+      prev.map((i) =>
+        i.id === id
+          ? { ...i, sent_via_whatsapp: true, status: nextStatus, updated_at: new Date().toISOString() }
+          : i,
+      ),
+    );
+    return { error: null };
+  };
+
+  const markInvoicePaid = async (
+    id: string,
+    details: { paid_at: string; payment_mode: PaymentMode; transaction_ref?: string | null },
+  ): Promise<{ error: string | null }> => {
+    const paidAtIso = details.paid_at.includes('T')
+      ? details.paid_at
+      : `${details.paid_at}T12:00:00Z`;
+    const patch = {
+      status: 'paid' as const,
+      paid_at: paidAtIso,
+      payment_mode: details.payment_mode,
+      transaction_ref: details.transaction_ref?.trim() || null,
+    };
+
+    const client = supabase;
+    if (isLiveMode && client) {
+      const { error } = await client
+        .from('invoices')
+        .update(patch)
+        .eq('id', id)
+        .select('*')
+        .single();
+      if (error) {
+        console.error('[Supabase] Failed to mark invoice paid:', error);
+        return { error: error.message };
+      }
+      setInvoices((prev) =>
+        prev.map((i) => (i.id === id ? { ...i, ...patch, updated_at: new Date().toISOString() } : i)),
+      );
+      return { error: null };
+    }
+
+    setInvoices((prev) =>
+      prev.map((i) => (i.id === id ? { ...i, ...patch, updated_at: new Date().toISOString() } : i)),
+    );
+    return { error: null };
+  };
+
   const updateSettings = (partial: Partial<AcademySettings>) => {
     setSettings((prev) => ({ ...prev, ...partial }));
   };
@@ -1433,6 +1638,8 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         feePlans,
         attendance,
         payments,
+        invoices,
+        invoicesError,
         homework,
         homeworkPuzzles,
         homeworkPuzzlesError,
@@ -1468,6 +1675,10 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         deleteAttendanceLog,
         recordPayment,
         markPaymentPaid,
+        refreshInvoices,
+        createInvoice,
+        markInvoiceSent,
+        markInvoicePaid,
         submitHomework,
         reviewHomework,
         addLead,

@@ -67,6 +67,10 @@ do $$ begin
 exception when duplicate_object then null; end $$;
 
 do $$ begin
+  create type public.invoice_status as enum ('pending', 'sent', 'paid', 'overdue');
+exception when duplicate_object then null; end $$;
+
+do $$ begin
   create type public.homework_status as enum ('pending_review', 'reviewed', 'needs_revision');
 exception when duplicate_object then null; end $$;
 
@@ -315,6 +319,32 @@ create table if not exists public.homework_puzzles (
   updated_at timestamptz not null default now()
 );
 
+-- 3.14 Invoices (created from Report & Invoice modal, tracked in Payments & Fees)
+create table if not exists public.invoices (
+  id uuid primary key default gen_random_uuid(),
+  student_id uuid not null references public.students (id) on delete cascade,
+  student_name text not null,
+  student_code text,
+  invoice_number text unique not null,
+  subtotal numeric(12, 2) not null default 0 check (subtotal >= 0),
+  discount_percent numeric(6, 2) not null default 0 check (discount_percent >= 0 and discount_percent <= 100),
+  discount_amount numeric(12, 2) not null default 0 check (discount_amount >= 0),
+  total_amount numeric(12, 2) not null default 0 check (total_amount >= 0),
+  currency public.currency_code not null default 'INR',
+  inr_equivalent numeric(12, 2) not null default 0 check (inr_equivalent >= 0),
+  issued_date date not null default current_date,
+  due_date date not null,
+  sent_via_whatsapp boolean not null default false,
+  status public.invoice_status not null default 'pending',
+  paid_at timestamptz,
+  payment_mode public.payment_mode,
+  transaction_ref text,
+  notes text,
+  created_by uuid references public.profiles (id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
 -- 4. INDEXES
 create index if not exists idx_students_coach on public.students (assigned_coach_id);
 create index if not exists idx_students_status on public.students (status);
@@ -332,6 +362,9 @@ create index if not exists idx_leads_stage on public.leads (stage);
 create index if not exists idx_leads_followup on public.leads (next_followup_at);
 create index if not exists idx_homework_puzzles_student_status on public.homework_puzzles (student_id, status);
 create index if not exists idx_homework_puzzles_coach on public.homework_puzzles (coach_id);
+create index if not exists idx_invoices_student on public.invoices (student_id);
+create index if not exists idx_invoices_status on public.invoices (status);
+create index if not exists idx_invoices_due_date on public.invoices (due_date);
 
 -- 5. UTILITY TRIGGERS
 
@@ -384,6 +417,10 @@ create trigger trg_attendance_updated_at before update on public.attendance_logs
 
 drop trigger if exists trg_homework_puzzles_updated_at on public.homework_puzzles;
 create trigger trg_homework_puzzles_updated_at before update on public.homework_puzzles
+  for each row execute function public.handle_updated_at();
+
+drop trigger if exists trg_invoices_updated_at on public.invoices;
+create trigger trg_invoices_updated_at before update on public.invoices
   for each row execute function public.handle_updated_at();
 
 -- 5.2 Auto-create profile AND auto-link coaches/students by email when a Supabase Auth user is created
@@ -564,6 +601,7 @@ alter table public.leads enable row level security;
 alter table public.puzzles enable row level security;
 alter table public.puzzle_attempts enable row level security;
 alter table public.homework_puzzles enable row level security;
+alter table public.invoices enable row level security;
 
 -- 8. ROW LEVEL SECURITY POLICIES (Idempotent: DROP IF EXISTS before CREATE)
 
@@ -860,6 +898,15 @@ drop policy if exists "homework_puzzles_student_update" on public.homework_puzzl
 create policy "homework_puzzles_student_update" on public.homework_puzzles
   for update using (student_id = public.current_student_id())
   with check (student_id = public.current_student_id());
+
+-- 8.14 INVOICES (Master Admin full access; Student read own; hidden from Coaches)
+drop policy if exists "invoices_admin_all" on public.invoices;
+create policy "invoices_admin_all" on public.invoices
+  for all using (public.is_master_admin()) with check (public.is_master_admin());
+
+drop policy if exists "invoices_student_select" on public.invoices;
+create policy "invoices_student_select" on public.invoices
+  for select using (student_id = public.current_student_id());
 
 -- 9. RELOAD POSTGREST SCHEMA CACHE
 notify pgrst, 'reload schema';

@@ -12,9 +12,11 @@ import {
 import { Modal } from './Modal';
 import { StatusBadge } from './StatusBadge';
 import { useAcademyData } from '../context/AcademyDataContext';
+import { useAuth } from '../context/AuthContext';
 import {
   CLASS_TYPE_LABELS,
   CLASS_TYPE_PRICING,
+  CURRENCY_TO_INR,
   formatDate,
   formatTime12Hour,
   SUPPORTED_CURRENCIES,
@@ -31,6 +33,7 @@ interface ReportInvoiceModalProps {
   student: Student | null;
   coach?: Coach;
   onClose: () => void;
+  onInvoiceCreated?: (message: string) => void;
 }
 
 function addDays(dateStr: string, days: number): string {
@@ -70,8 +73,16 @@ const DEFAULT_INVOICE_NOTES = [
   '• We reserve the right to revoke the discounts or offers provided to anyone at any time.',
 ].join('\n');
 
-export function ReportInvoiceModal({ student, coach, onClose }: ReportInvoiceModalProps) {
-  const { attendance, feePlans, isLiveMode } = useAcademyData();
+export function ReportInvoiceModal({
+  student,
+  coach,
+  onClose,
+  onInvoiceCreated,
+}: ReportInvoiceModalProps) {
+  const { user } = useAuth();
+  const { attendance, feePlans, invoices, isLiveMode, createInvoice, markInvoiceSent } =
+    useAcademyData();
+  const isAdmin = user?.role === 'master_admin';
 
   const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
 
@@ -95,6 +106,7 @@ export function ReportInvoiceModal({ student, coach, onClose }: ReportInvoiceMod
 
   const [generatingReport, setGeneratingReport] = useState(false);
   const [generatingInvoice, setGeneratingInvoice] = useState(false);
+  const [creatingInvoice, setCreatingInvoice] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   // Initialize form whenever a different student is opened
@@ -231,6 +243,64 @@ export function ReportInvoiceModal({ student, coach, onClose }: ReportInvoiceMod
         dueDate,
       })
     : null;
+
+  const existingInvoice = useMemo(() => {
+    const invNo = invoiceNumber.trim().toLowerCase();
+    if (!invNo) return null;
+    return invoices.find((i) => i.invoice_number.toLowerCase() === invNo) ?? null;
+  }, [invoices, invoiceNumber]);
+
+  const handleCreateInvoice = async () => {
+    if (!student || creatingInvoice || existingInvoice) return;
+    setCreatingInvoice(true);
+    setStatusMessage(null);
+    setLogsError(null);
+
+    const invNo = invoiceNumber.trim() || generateInvoiceNumber(student);
+    const inrEquivalent =
+      currency === 'INR'
+        ? finalTotalDue
+        : Number((finalTotalDue * (CURRENCY_TO_INR[currency] ?? 1)).toFixed(2));
+
+    const { error, alreadyExists } = await createInvoice({
+      student_id: student.id,
+      student_name: student.full_name,
+      student_code: student.student_code || null,
+      invoice_number: invNo,
+      subtotal: parsedAmount,
+      discount_percent: safeDiscountPercent,
+      discount_amount: discountAmount,
+      total_amount: finalTotalDue,
+      currency,
+      inr_equivalent: inrEquivalent,
+      issued_date: issueDate,
+      due_date: dueDate,
+      sent_via_whatsapp: false,
+      status: 'pending',
+      notes: invoiceNotes.trim() || null,
+    });
+    setCreatingInvoice(false);
+
+    if (error) {
+      setLogsError(`Could not save invoice to Payments & Fees: ${error}`);
+      return;
+    }
+
+    const msg = alreadyExists
+      ? `Invoice ${invNo} is already saved in Payments & Fees.`
+      : 'Invoice created and added to Payments & Fees';
+    setStatusMessage(msg);
+    onInvoiceCreated?.(msg);
+  };
+
+  const handleWhatsAppClick = () => {
+    if (existingInvoice && !existingInvoice.sent_via_whatsapp) {
+      void markInvoiceSent(existingInvoice.id);
+      setStatusMessage(
+        `Invoice ${existingInvoice.invoice_number} marked as Sent via WhatsApp.`,
+      );
+    }
+  };
 
   const handleDownloadReport = async () => {
     setGeneratingReport(true);
@@ -570,6 +640,29 @@ export function ReportInvoiceModal({ student, coach, onClose }: ReportInvoiceMod
         {/* Action Buttons */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-100 pt-4">
           <div className="flex flex-wrap items-center gap-2">
+            {isAdmin && (
+              <button
+                type="button"
+                disabled={creatingInvoice || Boolean(existingInvoice)}
+                onClick={() => void handleCreateInvoice()}
+                className={
+                  existingInvoice
+                    ? 'inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 cursor-default'
+                    : 'btn-primary text-xs'
+                }
+              >
+                {creatingInvoice ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : existingInvoice ? (
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                ) : (
+                  <Receipt className="h-4 w-4 text-gold-300" />
+                )}
+                {existingInvoice
+                  ? `Invoice Saved (${existingInvoice.status})`
+                  : 'Create Invoice'}
+              </button>
+            )}
             <button
               type="button"
               disabled={generatingReport || loadingLogs}
@@ -603,6 +696,7 @@ export function ReportInvoiceModal({ student, coach, onClose }: ReportInvoiceMod
               href={waUrl}
               target="_blank"
               rel="noreferrer"
+              onClick={handleWhatsAppClick}
               className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-emerald-700"
             >
               <MessageCircle className="h-4 w-4" />
