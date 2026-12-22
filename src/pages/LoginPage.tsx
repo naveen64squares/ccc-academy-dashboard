@@ -101,8 +101,8 @@ export function LoginPage() {
   } = useAuth();
   const navigate = useNavigate();
 
-  const [email, setEmail] = useState('coimbatorechesscentre@gmail.com');
-  const [password, setPassword] = useState('demo1234');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [googleNotice, setGoogleNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -250,7 +250,7 @@ export function LoginPage() {
               <span className="h-px flex-1 bg-slate-200" />
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={handleSubmit} autoComplete="off" className="space-y-4">
               <div>
                 <label htmlFor="email" className="label-text">
                   Email Address
@@ -260,10 +260,10 @@ export function LoginPage() {
                   <input
                     id="email"
                     type="email"
-                    autoComplete="email"
+                    autoComplete="off"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="coimbatorechesscentre@gmail.com"
+                    placeholder="Enter your email"
                     className="input-field pl-9"
                     required
                   />
@@ -279,7 +279,7 @@ export function LoginPage() {
                   <input
                     id="password"
                     type="password"
-                    autoComplete="current-password"
+                    autoComplete="new-password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Enter your password"
