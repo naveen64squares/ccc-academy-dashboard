@@ -104,33 +104,35 @@ export function BatchesPage() {
         )}
       </div>
 
-      {/* Official Program Structures & Default Pricing Strip */}
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {(['offline_group', 'online_group_8', 'online_group_4', 'one_on_one'] as ClassType[]).map(
-          (type) => {
-            const info = CLASS_TYPE_PRICING[type];
-            const count = students.filter((s) => s.class_type === type).length;
-            return (
-              <div
-                key={type}
-                className="card p-4 border-l-4 border-l-gold-500 flex flex-col justify-between gap-2"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <span className="text-xs font-bold text-navy-900">{CLASS_TYPE_LABELS[type]}</span>
-                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
-                    {count} students
-                  </span>
+      {/* Official Program Structures & Default Pricing Strip (Master Admin Only — hidden from coaches) */}
+      {isAdmin && (
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {(['offline_group', 'online_group_8', 'online_group_4', 'one_on_one'] as ClassType[]).map(
+            (type) => {
+              const info = CLASS_TYPE_PRICING[type];
+              const count = students.filter((s) => s.class_type === type).length;
+              return (
+                <div
+                  key={type}
+                  className="card p-4 border-l-4 border-l-gold-500 flex flex-col justify-between gap-2"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-xs font-bold text-navy-900">{CLASS_TYPE_LABELS[type]}</span>
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                      {count} students
+                    </span>
+                  </div>
+                  <p className="text-sm font-bold text-gold-700 flex items-center gap-1">
+                    <IndianRupee className="h-3.5 w-3.5 shrink-0" />
+                    {info.defaultFeeLabel.replace('₹', '')}
+                  </p>
+                  <p className="text-[11px] text-slate-500">{info.scheduleHint}</p>
                 </div>
-                <p className="text-sm font-bold text-gold-700 flex items-center gap-1">
-                  <IndianRupee className="h-3.5 w-3.5 shrink-0" />
-                  {info.defaultFeeLabel.replace('₹', '')}
-                </p>
-                <p className="text-[11px] text-slate-500">{info.scheduleHint}</p>
-              </div>
-            );
-          },
-        )}
-      </div>
+              );
+            },
+          )}
+        </div>
+      )}
 
       {/* Batch Cards */}
       <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">

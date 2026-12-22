@@ -24,6 +24,7 @@ import { Modal } from '../components/Modal';
 import { StatusBadge } from '../components/StatusBadge';
 import { useAcademyData } from '../context/AcademyDataContext';
 import { useAuth } from '../context/AuthContext';
+import { computeCoachMonthEarnings, getEffectiveClassFee } from '../lib/coachEarnings';
 import {
   ATTENDANCE_STATUS_LABELS,
   CLASS_TYPE_LABELS,
@@ -423,7 +424,7 @@ export function AttendancePage() {
     return scopedAttendance
       .filter((l) => {
         const matchStatus = statusFilter === 'all' || l.status === statusFilter;
-        const matchMonth = !isAdmin || !logsMonth || l.session_date.startsWith(logsMonth);
+        const matchMonth = isStudent || !logsMonth || l.session_date.startsWith(logsMonth);
         const matchCoach = !isAdmin || logsCoachFilter === 'all' || l.coach_id === logsCoachFilter;
         const matchStudentId =
           isStudent || logsStudentFilter === 'all' || l.student_id === logsStudentFilter;
@@ -466,6 +467,16 @@ export function AttendancePage() {
     );
   };
 
+  const myCoachRecord = useMemo(
+    () => (isCoach && coachId ? coaches.find((c) => c.id === coachId) ?? null : null),
+    [coaches, isCoach, coachId],
+  );
+
+  const coachVisibleLogsFeeTotal = useMemo(() => {
+    if (!isCoach) return 0;
+    return visibleLogs.reduce((sum, l) => sum + getEffectiveClassFee(l, myCoachRecord), 0);
+  }, [isCoach, visibleLogs, myCoachRecord]);
+
   const monthlyCoachFeeTotal = useMemo(
     () => visibleLogs.reduce((sum, l) => sum + (Number(l.coach_fee) || 0), 0),
     [visibleLogs],
@@ -485,47 +496,29 @@ export function AttendancePage() {
       const logs = attendance.filter(
         (a) => a.coach_id === c.id && a.session_date.startsWith(payrollMonth),
       );
-      const present = logs.filter((l) => l.status === 'present').length;
-      const absent = logs.filter(
-        (l) => l.status === 'absent_unexcused' || l.status === 'absent_excused',
-      ).length;
-      const rescheduled = logs.filter((l) => l.status === 'rescheduled').length;
-      const holiday = logs.filter((l) => l.status === 'holiday').length;
-      const loggedCoachFees = logs.reduce((sum, l) => sum + (Number(l.coach_fee) || 0), 0);
-      const pricedSessions = logs.filter((l) => Number(l.coach_fee) > 0).length;
+      const calc = computeCoachMonthEarnings(logs, c);
       const rate = c.hourly_or_monthly_rate;
       const hasFixedRate = rate !== null && rate !== undefined && !Number.isNaN(rate) && rate > 0;
-      const rateBasedPayout = !hasFixedRate
-        ? 0
-        : c.rate_type === 'monthly'
-          ? c.active
-            ? rate
-            : 0
-          : present * rate;
-      // Prefer logged per-class coach_fee sums when entered; otherwise use retainer/hourly rate
-      const estPayout = loggedCoachFees > 0 ? loggedCoachFees : rateBasedPayout;
       const payoutSource =
-        loggedCoachFees > 0
-          ? `${pricedSessions} priced session${pricedSessions === 1 ? '' : 's'}`
-          : hasFixedRate
-            ? c.rate_type === 'monthly'
-              ? 'Monthly retainer'
-              : `${present} × ${formatCurrency(rate, c.currency)}`
-            : 'No class fees logged yet';
-      const paidOut = 0; // Placeholder until coach_payouts settlement ledger is added
-      const pendingPayout = Math.max(0, estPayout - paidOut);
+        calc.sourceKind === 'per_class'
+          ? `${calc.pricedPresentSessions} priced session${calc.pricedPresentSessions === 1 ? '' : 's'}`
+          : calc.sourceKind === 'retainer'
+            ? 'Monthly retainer'
+            : hasFixedRate
+              ? `${calc.present} × ${formatCurrency(rate, c.currency)}`
+              : 'No class fees logged yet';
       return {
         coach: c,
-        present,
-        absent,
-        rescheduled,
-        holiday,
-        loggedCoachFees,
-        pricedSessions,
-        estPayout,
+        present: calc.present,
+        absent: calc.absent,
+        rescheduled: calc.rescheduled,
+        holiday: calc.holiday,
+        loggedCoachFees: calc.presentFeesSum,
+        pricedSessions: calc.pricedPresentSessions,
+        estPayout: calc.totalEarned,
         payoutSource,
-        paidOut,
-        pendingPayout,
+        paidOut: calc.paidOut,
+        pendingPayout: calc.pendingPayout,
       };
     });
   }, [coaches, attendance, payrollMonth, isAdmin, coachId]);
@@ -963,47 +956,73 @@ export function AttendancePage() {
           )}
 
           {isCoach && (
-            <div className="card p-3 flex flex-wrap items-center gap-2.5">
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
-                <input
-                  type="text"
-                  value={logsStudentSearch}
-                  onChange={(e) => {
-                    setLogsStudentSearch(e.target.value);
-                    if (logsStudentFilter !== 'all') setLogsStudentFilter('all');
-                  }}
-                  placeholder="Search student name…"
-                  className="input-field w-44 pl-8 py-1.5 text-xs"
-                  aria-label="Search student name"
-                />
+            <div className="card p-4 flex flex-wrap items-center justify-between gap-3 border-l-4 border-l-gold-500">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  My Earned Class Fees ({monthLabel}) · Read-Only
+                </p>
+                <div className="mt-1 flex flex-wrap items-baseline gap-2">
+                  <span className="text-xl font-bold text-navy-900">
+                    {formatCurrency(coachVisibleLogsFeeTotal, myCoachRecord?.currency ?? 'INR')}
+                  </span>
+                  <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 ring-1 ring-inset ring-emerald-200">
+                    {visibleLogs.filter((l) => l.status === 'present').length} present class
+                    {visibleLogs.filter((l) => l.status === 'present').length === 1 ? '' : 'es'}
+                  </span>
+                </div>
               </div>
-              <select
-                value={logsStudentFilter}
-                onChange={(e) => setLogsStudentFilter(e.target.value)}
-                className="input-field w-auto max-w-[200px] text-xs"
-                aria-label="Filter logs by student"
-              >
-                <option value="all">All Students</option>
-                {filteredDropdownStudents.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.full_name}
-                  </option>
-                ))}
-              </select>
-              {(logsStudentFilter !== 'all' || logsStudentSearch.trim() !== '') && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLogsStudentFilter('all');
-                    setLogsStudentSearch('');
+              <div className="flex flex-wrap items-center gap-2.5">
+                <input
+                  type="month"
+                  value={logsMonth}
+                  onChange={(e) => {
+                    setLogsMonth(e.target.value);
+                    if (e.target.value) setPayrollMonth(e.target.value);
                   }}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-navy-900"
+                  className="input-field w-auto text-xs"
+                  aria-label="Filter logs by month"
+                />
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+                  <input
+                    type="text"
+                    value={logsStudentSearch}
+                    onChange={(e) => {
+                      setLogsStudentSearch(e.target.value);
+                      if (logsStudentFilter !== 'all') setLogsStudentFilter('all');
+                    }}
+                    placeholder="Search student name…"
+                    className="input-field w-44 pl-8 py-1.5 text-xs"
+                    aria-label="Search student name"
+                  />
+                </div>
+                <select
+                  value={logsStudentFilter}
+                  onChange={(e) => setLogsStudentFilter(e.target.value)}
+                  className="input-field w-auto max-w-[200px] text-xs"
+                  aria-label="Filter logs by student"
                 >
-                  <X className="h-3.5 w-3.5" />
-                  Clear
-                </button>
-              )}
+                  <option value="all">All Students</option>
+                  {filteredDropdownStudents.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.full_name}
+                    </option>
+                  ))}
+                </select>
+                {(logsStudentFilter !== 'all' || logsStudentSearch.trim() !== '') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLogsStudentFilter('all');
+                      setLogsStudentSearch('');
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-navy-900"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    Clear
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -1094,6 +1113,9 @@ export function AttendancePage() {
                           )}
                         </button>
                       </th>
+                    )}
+                    {isCoach && (
+                      <th className="px-4 py-3.5 text-right whitespace-nowrap">Class Fee</th>
                     )}
                     <th className="px-4 py-3.5">Notes</th>
                     {isAdmin && <th className="px-5 py-3.5 text-right">Actions</th>}
@@ -1192,6 +1214,23 @@ export function AttendancePage() {
                             </div>
                           </td>
                         )}
+                        {isCoach && (() => {
+                          const isPresent = log.status === 'present';
+                          const effFee = getEffectiveClassFee(log, myCoachRecord);
+                          return (
+                            <td className="px-4 py-3.5 text-right text-xs whitespace-nowrap">
+                              {!isPresent ? (
+                                <span className="text-slate-400">₹0</span>
+                              ) : effFee > 0 ? (
+                                <span className="font-semibold text-navy-900">
+                                  {formatCurrency(effFee, myCoachRecord?.currency ?? 'INR')}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">—</span>
+                              )}
+                            </td>
+                          );
+                        })()}
                         <td className="px-4 py-3.5 text-xs text-slate-500 max-w-xs">
                           {log.notes ?? '—'}
                         </td>

@@ -30,6 +30,7 @@ import { StatCard } from '../components/StatCard';
 import { StatusBadge } from '../components/StatusBadge';
 import { useAcademyData } from '../context/AcademyDataContext';
 import { useAuth } from '../context/AuthContext';
+import { computeCoachMonthEarnings } from '../lib/coachEarnings';
 import {
   ATTENDANCE_STATUS_LABELS,
   buildWhatsAppReminderUrl,
@@ -95,31 +96,22 @@ export function DashboardPage() {
           (a) => a.coach_id === coachId && a.session_date.startsWith(currentMonthKey),
         )
       : [];
-    const myMonthPresent = myMonthLogs.filter((l) => l.status === 'present').length;
-    const myLoggedCoachFees = myMonthLogs.reduce((sum, l) => sum + (Number(l.coach_fee) || 0), 0);
-    const myPricedSessions = myMonthLogs.filter((l) => Number(l.coach_fee) > 0).length;
+    const myCalc = computeCoachMonthEarnings(myMonthLogs, myCoachRecord);
+    const myMonthPresent = myCalc.present;
+    const myTotalEarned = myCalc.totalEarned;
+    const myPaidOut = myCalc.paidOut;
+    const myPendingPayout = myCalc.pendingPayout;
+    const myCurrency = myCoachRecord?.currency ?? 'INR';
     const myRate = myCoachRecord?.hourly_or_monthly_rate ?? null;
     const myHasFixedRate = myRate !== null && !Number.isNaN(myRate) && myRate > 0;
-    const myRateBasedPayout =
-      myCoachRecord && myHasFixedRate
-        ? myCoachRecord.rate_type === 'monthly'
-          ? myCoachRecord.active
-            ? myRate
-            : 0
-          : myMonthPresent * myRate
-        : 0;
-    const myTotalEarned = myLoggedCoachFees > 0 ? myLoggedCoachFees : myRateBasedPayout;
-    const myPaidOut = 0;
-    const myPendingPayout = Math.max(0, myTotalEarned - myPaidOut);
-    const myCurrency = myCoachRecord?.currency ?? 'INR';
     const myRateLabel =
-      myLoggedCoachFees > 0
-        ? `${myPricedSessions} priced session${myPricedSessions === 1 ? '' : 's'}`
-        : myHasFixedRate && myCoachRecord
-          ? myCoachRecord.rate_type === 'monthly'
-            ? `${formatCurrency(myRate!, myCurrency)}/month retainer`
-            : `${formatCurrency(myRate!, myCurrency)}/session`
-          : 'Per-class fee (no fees logged yet)';
+      myCalc.sourceKind === 'per_class'
+        ? `${myCalc.pricedPresentSessions} priced session${myCalc.pricedPresentSessions === 1 ? '' : 's'}`
+        : myCalc.sourceKind === 'retainer' && myCoachRecord
+          ? `${formatCurrency(myRate!, myCurrency)}/month retainer`
+          : myHasFixedRate && myCoachRecord
+            ? `${formatCurrency(myRate!, myCurrency)}/session`
+            : 'Per-class fee (no fees logged yet)';
 
     return (
       <div className="space-y-6">

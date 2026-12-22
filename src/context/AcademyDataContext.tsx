@@ -1095,6 +1095,9 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
     id: string,
     coachFee: number,
   ): Promise<{ error: string | null }> => {
+    if (user?.role !== 'master_admin') {
+      return { error: 'Forbidden: only Master Admins can modify coach fees.' };
+    }
     const cleanFee = Number.isFinite(coachFee) && coachFee >= 0 ? coachFee : 0;
     const now = new Date().toISOString();
     const actorId = user?.id ?? null;

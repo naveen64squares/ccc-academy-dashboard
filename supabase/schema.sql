@@ -908,5 +908,63 @@ drop policy if exists "invoices_student_select" on public.invoices;
 create policy "invoices_student_select" on public.invoices
   for select using (student_id = public.current_student_id());
 
+-- 8.15 DATABASE-LEVEL GUARD: Prevent non-Master Admins from editing fees, rates, or balances
+create or replace function public.protect_attendance_financial_fields()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is not null and not public.is_master_admin() then
+    if tg_op = 'INSERT' then
+      -- Coaches can never self-assign coach_fee on insert
+      new.coach_fee := 0;
+    elsif tg_op = 'UPDATE' then
+      if new.coach_fee is distinct from old.coach_fee then
+        raise exception 'Only Master Admins can modify coach_fee.';
+      end if;
+      if new.coach_id is distinct from old.coach_id then
+        raise exception 'Only Master Admins can reassign coach_id on attendance logs.';
+      end if;
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_protect_attendance_fees on public.attendance_logs;
+create trigger trg_protect_attendance_fees
+  before insert or update on public.attendance_logs
+  for each row execute function public.protect_attendance_financial_fields();
+
+create or replace function public.protect_student_financial_fields()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  -- pg_trigger_depth() > 1 allows trusted SECURITY DEFINER triggers
+  -- (like deduct_class_balance_on_attendance) to adjust balance_classes safely.
+  if pg_trigger_depth() = 1 and auth.uid() is not null and not public.is_master_admin() then
+    if new.fee_plan is distinct from old.fee_plan
+       or new.fee_plan_id is distinct from old.fee_plan_id
+       or new.class_type is distinct from old.class_type
+       or new.currency is distinct from old.currency
+       or new.balance_classes is distinct from old.balance_classes
+       or new.assigned_coach_id is distinct from old.assigned_coach_id then
+      raise exception 'Only Master Admins can modify student pricing, plan, balance, or assigned coach.';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_protect_student_financials on public.students;
+create trigger trg_protect_student_financials
+  before update on public.students
+  for each row execute function public.protect_student_financial_fields();
+
 -- 9. RELOAD POSTGREST SCHEMA CACHE
 notify pgrst, 'reload schema';
