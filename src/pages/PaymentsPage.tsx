@@ -41,6 +41,8 @@ import {
 } from '../lib/format';
 import type { ClassType, CurrencyCode, PaymentMode, PaymentStatus } from '../types/database';
 
+const SHOW_TOP_KPI_CARDS = false;
+
 const CLASS_PIE_COLORS: Record<ClassType, string> = {
   offline_group: '#0f172a',
   online_group_8: '#d4941a',
@@ -413,37 +415,39 @@ export function PaymentsPage() {
       {/* Created Invoices Tracker (wired to Students -> Create Invoice) */}
       <InvoicesTrackerPanel />
 
-      {/* 4 Required KPI Cards */}
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard
-          label="Total Revenue This Month"
-          value={formatCurrency(totalRevenueThisMonth, 'INR')}
-          subtext={`${monthPaidPayments.length} settled receipts in ${selectedMonth}`}
-          icon={IndianRupee}
-          accent="gold"
-        />
-        <StatCard
-          label="Pending Renewals Value"
-          value={formatCurrency(pendingRenewalsValue, 'INR')}
-          subtext={`${formatCurrency(openInvoicesINR, 'INR')} open + low-bal pipeline`}
-          icon={Receipt}
-          accent={pendingRenewalsValue > 0 ? 'amber' : 'green'}
-        />
-        <StatCard
-          label="Active Paying Students"
-          value={activePayingStudents}
-          subtext={`of ${students.length} total students enrolled`}
-          icon={Users}
-          accent="navy"
-        />
-        <StatCard
-          label="Coach Payout Summary"
-          value={formatCurrency(coachPayoutSummary, 'INR')}
-          subtext={`Retainers + hourly logs (${selectedMonth})`}
-          icon={Wallet}
-          accent="green"
-        />
-      </div>
+      {/* 4 Required KPI Cards (hidden via feature flag; underlying calculations stay intact) */}
+      {SHOW_TOP_KPI_CARDS && (
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <StatCard
+            label="Total Revenue This Month"
+            value={formatCurrency(totalRevenueThisMonth, 'INR')}
+            subtext={`${monthPaidPayments.length} settled receipts in ${selectedMonth}`}
+            icon={IndianRupee}
+            accent="gold"
+          />
+          <StatCard
+            label="Pending Renewals Value"
+            value={formatCurrency(pendingRenewalsValue, 'INR')}
+            subtext={`${formatCurrency(openInvoicesINR, 'INR')} open + low-bal pipeline`}
+            icon={Receipt}
+            accent={pendingRenewalsValue > 0 ? 'amber' : 'green'}
+          />
+          <StatCard
+            label="Active Paying Students"
+            value={activePayingStudents}
+            subtext={`of ${students.length} total students enrolled`}
+            icon={Users}
+            accent="navy"
+          />
+          <StatCard
+            label="Coach Payout Summary"
+            value={formatCurrency(coachPayoutSummary, 'INR')}
+            subtext={`Retainers + hourly logs (${selectedMonth})`}
+            icon={Wallet}
+            accent="green"
+          />
+        </div>
+      )}
 
       {/* Interactive Charts Row */}
       <div className="grid gap-6 lg:grid-cols-12">
