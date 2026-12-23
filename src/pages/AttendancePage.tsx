@@ -406,35 +406,12 @@ export function AttendancePage() {
   }, [attendance, isAdmin, isCoach, coachId, coachStudentIds, studentId]);
 
   const uniqueLogStudents = useMemo(() => {
-    const ids = new Set<string>();
-    if (isAdmin && logsCoachFilter !== 'all') {
-      // Include students assigned to the selected coach
-      for (const s of students) {
-        if (s.assigned_coach_id === logsCoachFilter) ids.add(s.id);
-      }
-      // Also include any student who has historical attendance logs under that coach
-      for (const l of scopedAttendance) {
-        if (l.coach_id === logsCoachFilter) ids.add(l.student_id);
-      }
-    } else {
-      for (const l of scopedAttendance) ids.add(l.student_id);
-    }
+    const ids = new Set(scopedAttendance.map((l) => l.student_id));
     return Array.from(ids)
       .map((id) => students.find((s) => s.id === id))
       .filter((s): s is NonNullable<typeof s> => Boolean(s))
       .sort((a, b) => a.full_name.localeCompare(b.full_name, undefined, { sensitivity: 'base' }));
-  }, [scopedAttendance, students, isAdmin, logsCoachFilter]);
-
-  // Auto-reset Student dropdown to "All Students" if the selected student isn't under the newly selected coach
-  useEffect(() => {
-    if (
-      isAdmin &&
-      logsStudentFilter !== 'all' &&
-      !uniqueLogStudents.some((s) => s.id === logsStudentFilter)
-    ) {
-      setLogsStudentFilter('all');
-    }
-  }, [isAdmin, logsCoachFilter, logsStudentFilter, uniqueLogStudents]);
+  }, [scopedAttendance, students]);
 
   const filteredDropdownStudents = useMemo(() => {
     const q = logsStudentSearch.trim().toLowerCase();
@@ -961,17 +938,12 @@ export function AttendancePage() {
                     </option>
                   ))}
                 </select>
-                {(logsCoachFilter !== 'all' ||
-                  logsStudentFilter !== 'all' ||
-                  logsStudentSearch.trim() !== '' ||
-                  statusFilter !== 'all') && (
+                {(logsStudentFilter !== 'all' || logsStudentSearch.trim() !== '') && (
                   <button
                     type="button"
                     onClick={() => {
-                      setLogsCoachFilter('all');
                       setLogsStudentFilter('all');
                       setLogsStudentSearch('');
-                      setStatusFilter('all');
                     }}
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-navy-900"
                   >
@@ -1037,17 +1009,12 @@ export function AttendancePage() {
                     </option>
                   ))}
                 </select>
-                {(logsCoachFilter !== 'all' ||
-                  logsStudentFilter !== 'all' ||
-                  logsStudentSearch.trim() !== '' ||
-                  statusFilter !== 'all') && (
+                {(logsStudentFilter !== 'all' || logsStudentSearch.trim() !== '') && (
                   <button
                     type="button"
                     onClick={() => {
-                      setLogsCoachFilter('all');
                       setLogsStudentFilter('all');
                       setLogsStudentSearch('');
-                      setStatusFilter('all');
                     }}
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-navy-900"
                   >
