@@ -154,18 +154,15 @@ export function sanitizeWhatsAppPhone(phone: string): string {
 export function buildWhatsAppReminderUrl(
   phone: string,
   studentName: string,
-  balanceClasses: number,
+  _balanceClasses: number,
   feePlan?: string,
+  invoiceNumber?: string,
 ): string {
   const digits = sanitizeWhatsAppPhone(phone);
-  const balanceText =
-    balanceClasses < 0
-      ? `a negative balance of ${balanceClasses} classes (${Math.abs(balanceClasses)} overdue)`
-      : balanceClasses === 0
-        ? '0 classes remaining'
-        : `${balanceClasses} class${balanceClasses === 1 ? '' : 'es'} remaining`;
-  const planPart = feePlan ? ` under the ${feePlan} plan` : '';
-  const message = `Namaste from Coimbatore Chess Centre! Gentle reminder that ${studentName} currently has ${balanceText}${planPart}. Please let us know if you would like the renewal fee link so upcoming classes continue without interruption. Thank you!`;
+  const cleanPlan = feePlan?.trim();
+  const planPart = cleanPlan ? ` (${cleanPlan} plan)` : '';
+  const invoicePart = invoiceNumber?.trim() ? ` (Invoice: ${invoiceNumber.trim()})` : '';
+  const message = `Namaste from Coimbatore Chess Centre! Just checking in regarding the renewal fee for ${studentName}${planPart}${invoicePart}. Could you please confirm if the payment has already been made? If already paid, kindly share the transaction screenshot here so we can update your account right away. If not, please let us know if you need the payment link so upcoming classes continue smoothly. Thank you!`;
   return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
 }
 
