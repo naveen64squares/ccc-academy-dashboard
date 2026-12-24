@@ -544,7 +544,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
           rate_type: coach.rate_type,
           hourly_or_monthly_rate: coach.hourly_or_monthly_rate,
           currency: coach.currency,
-          max_students: coach.max_students,
+          max_students: coach.max_students && coach.max_students > 0 ? coach.max_students : 100,
           active: coach.active,
         },
       ]);

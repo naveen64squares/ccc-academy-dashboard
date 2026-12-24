@@ -122,7 +122,7 @@ create table if not exists public.coaches (
   rate_type public.rate_type not null default 'monthly',
   hourly_or_monthly_rate numeric(12, 2) check (hourly_or_monthly_rate is null or hourly_or_monthly_rate >= 0),
   currency public.currency_code not null default 'INR',
-  max_students integer not null default 25 check (max_students > 0),
+  max_students integer not null default 100 check (max_students > 0),
   active boolean not null default true,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()

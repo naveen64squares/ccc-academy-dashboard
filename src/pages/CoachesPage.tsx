@@ -28,6 +28,8 @@ const AUTHORIZED_ADMIN_EMAILS = [
   'naveen64squares@gmail.com',
 ];
 
+const DEFAULT_COACH_MAX_STUDENTS = 100;
+
 export function CoachesPage() {
   const { user } = useAuth();
   const {
@@ -73,7 +75,7 @@ export function CoachesPage() {
     rate_type: 'monthly' as RateType,
     hourly_or_monthly_rate: '',
     currency: 'INR' as CurrencyCode,
-    max_students: '24',
+    max_students: String(DEFAULT_COACH_MAX_STUDENTS),
   });
   const [titleError, setTitleError] = useState<string | null>(null);
 
@@ -147,7 +149,7 @@ export function CoachesPage() {
       hourly_or_monthly_rate:
         parsedRate !== null && Number.isFinite(parsedRate) && parsedRate >= 0 ? parsedRate : null,
       currency: form.currency,
-      max_students: Number(form.max_students) || 20,
+      max_students: Number(form.max_students) || DEFAULT_COACH_MAX_STUDENTS,
       active: true,
     });
     setSavingCoach(false);
@@ -319,7 +321,11 @@ export function CoachesPage() {
       ) : (
         <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
           {filteredRows.map(({ coach, assignedStudents, batchCount, presentSessions, estimatedPayout }) => {
-          const utilization = Math.min(100, Math.round((assignedStudents / coach.max_students) * 100));
+          const maxStudents =
+            coach.max_students && coach.max_students > 0
+              ? coach.max_students
+              : DEFAULT_COACH_MAX_STUDENTS;
+          const utilization = Math.min(100, Math.round((assignedStudents / maxStudents) * 100));
           return (
             <div key={coach.id} className="card p-5 flex flex-col justify-between gap-4">
               <div>
@@ -389,14 +395,14 @@ export function CoachesPage() {
                 <div className="mt-3">
                   <div className="flex items-center justify-between text-[11px] font-medium text-slate-600 mb-1">
                     <span>
-                      Load: {assignedStudents}/{coach.max_students} students ({batchCount} batches)
+                      Load: {assignedStudents}/{maxStudents} students ({batchCount} batches)
                     </span>
                     <span>{utilization}%</span>
                   </div>
                   <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
                     <div
                       className={`h-full rounded-full ${utilization >= 90 ? 'bg-amber-500' : 'bg-gold-500'}`}
-                      style={{ width: `${Math.max(utilization, assignedStudents > 0 ? 8 : 0)}%` }}
+                      style={{ width: `${utilization}%` }}
                     />
                   </div>
                 </div>
