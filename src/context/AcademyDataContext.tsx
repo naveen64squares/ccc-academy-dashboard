@@ -450,6 +450,12 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
             ? payload.phone.trim()
             : null;
       }
+      if ('parent_email' in payload) {
+        payload.parent_email =
+          typeof payload.parent_email === 'string' && payload.parent_email.trim()
+            ? payload.parent_email.trim()
+            : null;
+      }
       if ('parent_phone' in payload) {
         payload.parent_phone =
           typeof payload.parent_phone === 'string' && payload.parent_phone.trim()

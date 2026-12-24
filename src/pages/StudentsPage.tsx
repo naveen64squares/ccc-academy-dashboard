@@ -192,6 +192,8 @@ export function StudentsPage() {
         (s.parent_name ?? '').toLowerCase().includes(q) ||
         (s.student_code ?? '').toLowerCase().includes(q) ||
         (s.email ?? '').toLowerCase().includes(q) ||
+        (s.parent_email ?? '').toLowerCase().includes(q) ||
+        (s.phone ?? '').toLowerCase().includes(q) ||
         (s.parent_phone ?? '').toLowerCase().includes(q) ||
         s.country.toLowerCase().includes(q);
       const matchesStatus = statusFilter === 'all' || s.status === statusFilter;

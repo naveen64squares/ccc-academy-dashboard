@@ -165,7 +165,7 @@ create table if not exists public.students (
   profile_id uuid unique references public.profiles (id) on delete set null,
   student_code text unique,
   full_name text not null,
-  email text unique,
+  email text, -- non-unique so siblings can share a parent email
   phone text,
   parent_name text,
   parent_email text,
@@ -349,6 +349,9 @@ create table if not exists public.invoices (
 create index if not exists idx_students_coach on public.students (assigned_coach_id);
 create index if not exists idx_students_status on public.students (status);
 create index if not exists idx_students_balance on public.students (balance_classes);
+create index if not exists idx_students_email on public.students (lower(email));
+create index if not exists idx_students_parent_phone on public.students (parent_phone);
+create index if not exists idx_students_phone on public.students (phone);
 create index if not exists idx_batches_coach on public.batches (coach_id);
 create index if not exists idx_attendance_student_date on public.attendance_logs (student_id, session_date desc);
 create index if not exists idx_attendance_coach_date on public.attendance_logs (coach_id, session_date desc);
@@ -450,7 +453,12 @@ begin
 
   update public.students
   set profile_id = new.id
-  where email is not null and lower(email) = lower(new.email) and profile_id is null;
+  where id = (
+    select id from public.students
+    where email is not null and lower(email) = lower(new.email) and profile_id is null
+    order by created_at asc
+    limit 1
+  );
 
   return new;
 end;
