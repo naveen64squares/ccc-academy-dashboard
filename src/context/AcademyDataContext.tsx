@@ -1026,13 +1026,15 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
     const existing = attendance.find((l) => l.id === id);
     if (!existing) return { error: 'Attendance record not found.' };
 
-    const newDeducted = Number.isFinite(patch.classes_deducted) ? patch.classes_deducted : 0;
+    const newDeducted = Number.isFinite(patch.classes_deducted)
+      ? Math.round(patch.classes_deducted * 100) / 100
+      : 0;
     const cleanFee =
       patch.coach_fee !== undefined && Number.isFinite(patch.coach_fee) && patch.coach_fee >= 0
         ? patch.coach_fee
         : Number(existing.coach_fee ?? 0);
     const cleanTime = patch.session_time?.trim() || null;
-    const delta = newDeducted - existing.classes_deducted;
+    const delta = Math.round((newDeducted - Number(existing.classes_deducted ?? 0)) * 100) / 100;
     const now = new Date().toISOString();
     const actorId = user?.id ?? null;
 
@@ -1090,7 +1092,9 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
     if (delta !== 0) {
       setStudents((prev) =>
         prev.map((s) =>
-          s.id === existing.student_id ? { ...s, balance_classes: s.balance_classes - delta } : s,
+          s.id === existing.student_id
+            ? { ...s, balance_classes: Math.round((Number(s.balance_classes) - delta) * 100) / 100 }
+            : s,
         ),
       );
     }

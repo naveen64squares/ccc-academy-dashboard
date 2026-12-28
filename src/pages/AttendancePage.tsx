@@ -28,6 +28,7 @@ import { computeCoachMonthEarnings, getEffectiveClassFee } from '../lib/coachEar
 import {
   ATTENDANCE_STATUS_LABELS,
   CLASS_TYPE_LABELS,
+  formatClassCount,
   formatCurrency,
   formatDate,
   formatTime12Hour,
@@ -242,6 +243,10 @@ export function AttendancePage() {
         ) {
           return null;
         }
+        const preservedDeduction =
+          existing && existing.status === 'present' && Number(existing.classes_deducted) > 0
+            ? Number(existing.classes_deducted)
+            : 1;
         return {
           student_id: stu.id,
           coach_id: isCoach ? coachId : stu.assigned_coach_id ?? coaches[0]?.id ?? null,
@@ -249,7 +254,7 @@ export function AttendancePage() {
           session_date: sessionDate,
           session_time: cleanTime,
           status,
-          classes_deducted: status === 'present' ? 1 : 0,
+          classes_deducted: status === 'present' ? preservedDeduction : 0,
           notes: noteText,
         };
       })
@@ -338,11 +343,11 @@ export function AttendancePage() {
     }
 
     const stu = students.find((s) => s.id === deletingLog.student_id);
-    const restored = deletingLog.classes_deducted;
+    const restored = Number(deletingLog.classes_deducted ?? 0);
     setDeletingLog(null);
     setToast(
       restored > 0
-        ? `Deleted log for ${stu?.full_name ?? 'student'} and restored +${restored} class to balance.`
+        ? `Deleted log for ${stu?.full_name ?? 'student'} and restored +${formatClassCount(restored)} class to balance.`
         : `Deleted log for ${stu?.full_name ?? 'student'}.`,
     );
     setTimeout(() => setToast(null), 4500);
@@ -533,10 +538,12 @@ export function AttendancePage() {
 
   // Modal balance delta preview
   const editStudent = editingLog ? students.find((s) => s.id === editingLog.student_id) : null;
-  const editOldDed = editingLog?.classes_deducted ?? 0;
+  const editOldDed = Number(editingLog?.classes_deducted ?? 0);
   const editNewDed = Math.max(0, Number(editDeducted) || 0);
-  const editBalanceDelta = editOldDed - editNewDed; // positive means class restored, negative means deducted
-  const editProjectedBalance = editStudent ? editStudent.balance_classes + editBalanceDelta : 0;
+  const editBalanceDelta = Math.round((editOldDed - editNewDed) * 100) / 100; // positive means class restored, negative means deducted
+  const editProjectedBalance = editStudent
+    ? Math.round((Number(editStudent.balance_classes) + editBalanceDelta) * 100) / 100
+    : 0;
 
   return (
     <div className="space-y-6">
@@ -750,10 +757,19 @@ export function AttendancePage() {
                   {sheetStudents.slice(0, 60).map((stu) => {
                     const selected = marks[stu.id];
                     const existing = existingForDate.get(stu.id);
-                    const prevDeducted = existing?.classes_deducted ?? 0;
-                    const newDeducted = selected ? (selected === 'present' ? 1 : 0) : prevDeducted;
-                    const delta = newDeducted - prevDeducted;
-                    const projectedBalance = stu.balance_classes - delta;
+                    const prevDeducted = Number(existing?.classes_deducted ?? 0);
+                    const presentDeduction =
+                      existing && existing.status === 'present' && prevDeducted > 0
+                        ? prevDeducted
+                        : 1;
+                    const newDeducted = selected
+                      ? selected === 'present'
+                        ? presentDeduction
+                        : 0
+                      : prevDeducted;
+                    const delta = Math.round((newDeducted - prevDeducted) * 100) / 100;
+                    const projectedBalance =
+                      Math.round((Number(stu.balance_classes) - delta) * 100) / 100;
                     const isModified =
                       Boolean(selected) &&
                       (!existing ||
@@ -802,12 +818,14 @@ export function AttendancePage() {
                                       : 'bg-slate-100 text-slate-800'
                               }`}
                             >
-                              {stu.balance_classes} → {projectedBalance}{' '}
-                              {delta < 0 ? '(+1)' : '(−1)'}
+                              {formatClassCount(stu.balance_classes)} → {formatClassCount(projectedBalance)}{' '}
+                              {delta < 0
+                                ? `(+${formatClassCount(Math.abs(delta))})`
+                                : `(−${formatClassCount(delta)})`}
                             </span>
                           ) : (
                             <StatusBadge
-                              label={`${stu.balance_classes} cls`}
+                              label={`${formatClassCount(stu.balance_classes)} cls`}
                               tone={
                                 stu.balance_classes <= 0
                                   ? 'red'
@@ -1163,7 +1181,7 @@ export function AttendancePage() {
                           />
                         </td>
                         <td className="px-4 py-3.5 text-center text-xs font-semibold text-navy-900">
-                          {log.classes_deducted}
+                          {formatClassCount(log.classes_deducted)}
                         </td>
                         {isAdmin && (
                           <td className="px-4 py-3.5 whitespace-nowrap">
@@ -1443,11 +1461,13 @@ export function AttendancePage() {
                       : 'text-slate-700'
                 }`}
               >
-                {editStudent ? `${editStudent.balance_classes} → ${editProjectedBalance}` : '—'}{' '}
+                {editStudent
+                  ? `${formatClassCount(editStudent.balance_classes)} → ${formatClassCount(editProjectedBalance)}`
+                  : '—'}{' '}
                 {editBalanceDelta > 0
-                  ? `(+${editBalanceDelta} restored)`
+                  ? `(+${formatClassCount(editBalanceDelta)} restored)`
                   : editBalanceDelta < 0
-                    ? `(${editBalanceDelta} deducted)`
+                    ? `(−${formatClassCount(Math.abs(editBalanceDelta))} deducted)`
                     : '(unchanged)'}
               </span>
             </div>
@@ -1510,7 +1530,13 @@ export function AttendancePage() {
                   onChange={(e) => {
                     const next = e.target.value as AttendanceStatus;
                     setEditStatus(next);
-                    setEditDeducted(next === 'present' ? '1' : '0');
+                    if (next === 'present') {
+                      const prev = Number(editingLog.classes_deducted ?? 0);
+                      const isHalfSession = /\b30\s*(?:min|mins|minute|minutes)\b/i.test(editNotes);
+                      setEditDeducted(prev > 0 ? formatClassCount(prev) : isHalfSession ? '0.5' : '1');
+                    } else {
+                      setEditDeducted('0');
+                    }
                   }}
                   className="input-field"
                 >
@@ -1606,9 +1632,9 @@ export function AttendancePage() {
             <div className="rounded-lg border border-rose-200 bg-rose-50 p-3.5 text-rose-900">
               Permanently delete this <strong>{ATTENDANCE_STATUS_LABELS[deletingLog.status]}</strong>{' '}
               record?
-              {deletingLog.classes_deducted > 0 && (
+              {Number(deletingLog.classes_deducted ?? 0) > 0 && (
                 <span className="block mt-1 font-semibold text-emerald-800">
-                  +{deletingLog.classes_deducted} class will be restored to the student&apos;s balance.
+                  +{formatClassCount(deletingLog.classes_deducted)} class will be restored to the student&apos;s balance.
                 </span>
               )}
             </div>

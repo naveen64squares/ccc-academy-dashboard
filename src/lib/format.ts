@@ -88,6 +88,13 @@ export function formatInitials(name: string): string {
     .join('');
 }
 
+export function formatClassCount(value: number | string | null | undefined): string {
+  const n = Number(value ?? 0);
+  if (!Number.isFinite(n)) return '0';
+  const rounded = Math.round(n * 100) / 100;
+  return Number.isInteger(rounded) ? String(rounded) : String(Number(rounded.toFixed(2)));
+}
+
 export const ROLE_LABELS: Record<UserRole, string> = {
   master_admin: 'Master Admin',
   coach: 'Coach',

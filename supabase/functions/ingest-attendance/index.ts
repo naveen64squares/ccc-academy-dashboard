@@ -156,6 +156,22 @@ function parseDurationMinutes(raw: number | string | undefined): number | null {
   return null;
 }
 
+function calculateClassesDeducted(
+  shouldDeduct: boolean,
+  durationMinutes: number | null,
+  fallbackText: string,
+): number {
+  if (!shouldDeduct) return 0;
+  if (durationMinutes !== null) {
+    return durationMinutes <= 30 ? 0.5 : 1;
+  }
+  // Fallback when duration_minutes is omitted: inspect topic/notes for "30 mins"
+  if (/\b30\s*(?:min|mins|minute|minutes)\b/i.test(fallbackText)) {
+    return 0.5;
+  }
+  return 1;
+}
+
 function normalizeStatus(raw: string | undefined): AttendanceStatus {
   const val = normalizeText(raw);
   if (!val || val === 'present' || val === 'completed') return 'present';
@@ -427,6 +443,12 @@ Deno.serve(async (req: Request) => {
     const notesParts: string[] = [];
     if (durationMinutes) notesParts.push(`${durationMinutes} mins`);
     if (topic) notesParts.push(topic);
+    const notesText = notesParts.length > 0 ? notesParts.join(' · ') : null;
+    const classesDeducted = calculateClassesDeducted(
+      shouldDeduct,
+      durationMinutes,
+      `${topic} ${String(body.notes ?? '')}`,
+    );
 
     const insertPayload = {
       student_id: matchedStudent.id,
@@ -435,9 +457,9 @@ Deno.serve(async (req: Request) => {
       session_date: sessionDate,
       session_time: sessionTime,
       status,
-      classes_deducted: shouldDeduct ? 1 : 0,
+      classes_deducted: classesDeducted,
       coach_fee: computedCoachFee,
-      notes: notesParts.length > 0 ? notesParts.join(' · ') : null,
+      notes: notesText,
     };
 
     const { data: created, error: insertError } = await adminClient

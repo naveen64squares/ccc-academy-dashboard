@@ -35,6 +35,7 @@ import {
   ATTENDANCE_STATUS_LABELS,
   buildWhatsAppReminderUrl,
   CLASS_TYPE_LABELS,
+  formatClassCount,
   formatCurrency,
   formatDate,
   LEAD_STAGE_LABELS,
@@ -461,7 +462,7 @@ export function DashboardPage() {
                           }
                         />
                       </td>
-                      <td className="py-3 text-slate-600">{log.classes_deducted}</td>
+                      <td className="py-3 text-slate-600">{formatClassCount(log.classes_deducted)}</td>
                       <td className="py-3 text-slate-500">{log.notes ?? '—'}</td>
                     </tr>
                   ))}

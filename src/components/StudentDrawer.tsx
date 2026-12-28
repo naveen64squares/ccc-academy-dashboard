@@ -20,6 +20,7 @@ import {
   ATTENDANCE_STATUS_LABELS,
   buildWhatsAppReminderUrl,
   CLASS_TYPE_LABELS,
+  formatClassCount,
   formatDate,
   formatDateTime,
   HOMEWORK_STATUS_LABELS,
@@ -199,7 +200,7 @@ export function StudentDrawer({
                       isUrgent ? 'text-rose-700' : isLow ? 'text-amber-900' : 'text-navy-900'
                     }`}
                   >
-                    {student.balance_classes}
+                    {formatClassCount(student.balance_classes)}
                   </span>
                   <span className="text-xs text-slate-600">
                     classes remaining · {student.fee_plan} ({student.currency})
@@ -364,7 +365,7 @@ export function StudentDrawer({
                           />
                         </td>
                         <td className="px-3 py-2.5 text-center font-semibold text-slate-700">
-                          {log.classes_deducted}
+                          {formatClassCount(log.classes_deducted)}
                         </td>
                         <td className="px-3 py-2.5 text-slate-500">{log.notes ?? '—'}</td>
                       </tr>

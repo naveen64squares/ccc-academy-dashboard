@@ -1154,6 +1154,7 @@ export function StudentsPage() {
             </label>
             <input
               type="number"
+              step="0.5"
               value={form.balance_classes}
               onChange={(e) => setForm({ ...form, balance_classes: e.target.value })}
               className="input-field"
