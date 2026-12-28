@@ -10,6 +10,7 @@ import { DashboardPage } from './pages/DashboardPage';
 import { HomeworkPage } from './pages/HomeworkPage';
 import { LeadsPage } from './pages/LeadsPage';
 import { LoginPage } from './pages/LoginPage';
+import { PawnBatchStudentsPage } from './pages/PawnBatchStudentsPage';
 import { PaymentsPage } from './pages/PaymentsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { StudentsPage } from './pages/StudentsPage';
@@ -69,6 +70,14 @@ function AppRoutes() {
           element={
             <ProtectedRoute permission="students">
               <StudentsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="pawn-batches"
+          element={
+            <ProtectedRoute permission="pawn-batches">
+              <PawnBatchStudentsPage />
             </ProtectedRoute>
           }
         />

@@ -255,3 +255,32 @@ export interface Lead {
   next_followup_at?: string | null;
   created_at: string;
 }
+
+export type PawnBatchStatus = 'active' | 'inactive';
+
+export interface PawnBatchStudent {
+  id: string;
+  student_name: string;
+  parent_name?: string | null;
+  location?: string | null;
+  batch_label?: string | null;
+  cutoff_date?: string | null;
+  phone?: string | null;
+  alt_phone_1?: string | null;
+  alt_phone_2?: string | null;
+  status: PawnBatchStatus;
+  sort_order?: number | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface PawnBatchPayment {
+  id: string;
+  pawn_student_id: string;
+  month_label: string;
+  payment_text?: string | null;
+  amount?: number | null;
+  paid_date?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}

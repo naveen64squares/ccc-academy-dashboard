@@ -3,6 +3,7 @@ import type { UserRole } from '../types/database';
 export type NavSectionKey =
   | 'dashboard'
   | 'students'
+  | 'pawn-batches'
   | 'coaches'
   | 'batches'
   | 'attendance'
@@ -22,6 +23,7 @@ export interface RoutePermission {
 export const ROUTE_PERMISSIONS: RoutePermission[] = [
   { path: '/', key: 'dashboard', label: 'Overview', roles: ['master_admin', 'coach', 'student'] },
   { path: '/students', key: 'students', label: 'Students', roles: ['master_admin', 'coach'] },
+  { path: '/pawn-batches', key: 'pawn-batches', label: 'Pawn Batch Students', roles: ['master_admin'] },
   { path: '/coaches', key: 'coaches', label: 'Coaches', roles: ['master_admin'] },
   { path: '/batches', key: 'batches', label: 'Batches & Schedule', roles: ['master_admin', 'coach', 'student'] },
   { path: '/attendance', key: 'attendance', label: 'Attendance', roles: ['master_admin', 'coach', 'student'] },

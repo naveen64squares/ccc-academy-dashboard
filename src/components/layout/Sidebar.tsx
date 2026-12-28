@@ -8,6 +8,7 @@ import {
   LogOut,
   Settings,
   Swords,
+  Table2,
   Target,
   Users,
   X,
@@ -21,6 +22,7 @@ import { BrandMark } from '../BrandMark';
 const NAV_ICONS: Record<NavSectionKey, typeof LayoutDashboard> = {
   dashboard: LayoutDashboard,
   students: Users,
+  'pawn-batches': Table2,
   coaches: Award,
   batches: CalendarClock,
   attendance: CheckSquare,

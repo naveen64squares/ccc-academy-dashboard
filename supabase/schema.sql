@@ -345,6 +345,36 @@ create table if not exists public.invoices (
   updated_at timestamptz not null default now()
 );
 
+-- 3.12 Pawn Batch Students (Standalone Group-of-8 monthly billing ledger)
+-- Completely isolated from public.students, public.batches, public.attendance_logs, and public.coaches.
+create table if not exists public.pawn_batch_students (
+  id uuid primary key default gen_random_uuid(),
+  student_name text not null,
+  parent_name text,
+  location text,
+  batch_label text,
+  cutoff_date text,
+  phone text,
+  alt_phone_1 text,
+  alt_phone_2 text,
+  status text not null default 'active' check (status in ('active', 'inactive')),
+  sort_order integer,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.pawn_batch_payments (
+  id uuid primary key default gen_random_uuid(),
+  pawn_student_id uuid not null references public.pawn_batch_students (id) on delete cascade,
+  month_label text not null,
+  payment_text text,
+  amount numeric(10, 2),
+  paid_date text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (pawn_student_id, month_label)
+);
+
 -- 4. INDEXES
 create index if not exists idx_students_coach on public.students (assigned_coach_id);
 create index if not exists idx_students_status on public.students (status);
@@ -368,6 +398,10 @@ create index if not exists idx_homework_puzzles_coach on public.homework_puzzles
 create index if not exists idx_invoices_student on public.invoices (student_id);
 create index if not exists idx_invoices_status on public.invoices (status);
 create index if not exists idx_invoices_due_date on public.invoices (due_date);
+create index if not exists idx_pawn_students_status_order on public.pawn_batch_students (status, sort_order);
+create index if not exists idx_pawn_students_batch_label on public.pawn_batch_students (batch_label);
+create index if not exists idx_pawn_payments_student on public.pawn_batch_payments (pawn_student_id);
+create index if not exists idx_pawn_payments_month on public.pawn_batch_payments (month_label);
 
 -- 5. UTILITY TRIGGERS
 
@@ -424,6 +458,14 @@ create trigger trg_homework_puzzles_updated_at before update on public.homework_
 
 drop trigger if exists trg_invoices_updated_at on public.invoices;
 create trigger trg_invoices_updated_at before update on public.invoices
+  for each row execute function public.handle_updated_at();
+
+drop trigger if exists trg_pawn_students_updated_at on public.pawn_batch_students;
+create trigger trg_pawn_students_updated_at before update on public.pawn_batch_students
+  for each row execute function public.handle_updated_at();
+
+drop trigger if exists trg_pawn_payments_updated_at on public.pawn_batch_payments;
+create trigger trg_pawn_payments_updated_at before update on public.pawn_batch_payments
   for each row execute function public.handle_updated_at();
 
 -- 5.2 Auto-create profile AND auto-link coaches/students by email when a Supabase Auth user is created
@@ -915,6 +957,18 @@ create policy "invoices_admin_all" on public.invoices
 drop policy if exists "invoices_student_select" on public.invoices;
 create policy "invoices_student_select" on public.invoices
   for select using (student_id = public.current_student_id());
+
+-- 8.16 PAWN BATCH STUDENTS & PAYMENTS (Master Admin full access; isolated billing ledger)
+alter table public.pawn_batch_students enable row level security;
+alter table public.pawn_batch_payments enable row level security;
+
+drop policy if exists "pawn_students_admin_all" on public.pawn_batch_students;
+create policy "pawn_students_admin_all" on public.pawn_batch_students
+  for all using (public.is_master_admin()) with check (public.is_master_admin());
+
+drop policy if exists "pawn_payments_admin_all" on public.pawn_batch_payments;
+create policy "pawn_payments_admin_all" on public.pawn_batch_payments
+  for all using (public.is_master_admin()) with check (public.is_master_admin());
 
 -- 8.15 DATABASE-LEVEL GUARD: Prevent non-Master Admins from editing fees, rates, or balances
 create or replace function public.protect_attendance_financial_fields()
