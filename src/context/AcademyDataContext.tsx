@@ -374,6 +374,16 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
     setStudents((data as Student[]) ?? []);
   }, [isLiveMode]);
 
+  // Auto-refresh students when the Gemini AI Command Agent creates a student
+  useEffect(() => {
+    if (!isLiveMode || !user) return;
+    const handleStudentsUpdated = () => {
+      void refreshStudents();
+    };
+    window.addEventListener('ccc:students-data-updated', handleStudentsUpdated);
+    return () => window.removeEventListener('ccc:students-data-updated', handleStudentsUpdated);
+  }, [isLiveMode, user, refreshStudents]);
+
   const generateNextStudentCode = () => {
     const maxExisting = students.reduce((max, s) => {
       const m = s.student_code?.match(/CCC-\d{4}-(\d+)/);

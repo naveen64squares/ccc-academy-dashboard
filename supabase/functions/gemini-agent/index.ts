@@ -11,10 +11,59 @@ const MASTER_ADMIN_EMAILS = new Set([
   'naveen64squares@gmail.com',
 ]);
 
-const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const MAX_TOOL_ITERATIONS = 4;
 
-type AllowedWriteAction = 'update_pawn_payment' | 'update_pawn_student_status';
+type AllowedWriteAction =
+  | 'update_pawn_payment'
+  | 'update_pawn_student_status'
+  | 'create_student';
+
+const VALID_CLASS_TYPES = new Set([
+  'offline_group',
+  'online_group_8',
+  'online_group_4',
+  'one_on_one',
+  'small_group',
+  'batch_beginner',
+  'batch_intermediate',
+  'tournament_prep',
+]);
+
+const DEFAULT_FEE_PLAN_BY_TYPE: Record<string, string> = {
+  offline_group: 'Offline Group',
+  online_group_8: 'Online Group of 8',
+  online_group_4: 'Online Group of 4',
+  one_on_one: 'Private 1-on-1',
+  small_group: 'Online Group of 8',
+  batch_beginner: 'Offline Group',
+  batch_intermediate: 'Offline Group',
+  tournament_prep: 'Online Group of 4',
+};
+
+const VALID_CURRENCIES = new Set(['INR', 'USD', 'GBP', 'EUR', 'SGD', 'AED']);
+const VALID_STUDENT_STATUSES = new Set(['active', 'paused', 'trial', 'inactive', 'graduated']);
+
+function normalizeClassType(raw: unknown): string {
+  const s = String(raw ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+  if (VALID_CLASS_TYPES.has(s)) return s;
+  if (s.includes('private') || s.includes('1_on_1') || s.includes('1on1') || s.includes('individual')) {
+    return 'one_on_one';
+  }
+  if (s.includes('offline')) return 'offline_group';
+  if (s.includes('4')) return 'online_group_4';
+  return 'online_group_8';
+}
+
+function cleanCoachSearchTerm(raw: string): string {
+  return String(raw ?? '')
+    .replace(/^(?:coach|gm|im|wgm|wim|fm|wfm|cm|nm|fide\s+trainer)\s+/i, '')
+    .trim()
+    .toLowerCase();
+}
 
 interface GeminiPart {
   text?: string;
@@ -29,7 +78,7 @@ interface GeminiPart {
 }
 
 interface GeminiContent {
-  role: 'user' | 'model' | 'function';
+  role: 'user' | 'model';
   parts: GeminiPart[];
 }
 
@@ -207,6 +256,86 @@ const TOOL_DECLARATIONS = [
         },
       },
       required: ['start_date'],
+    },
+  },
+  {
+    name: 'list_coaches',
+    description:
+      'List all coaches in public.coaches (id, name, title, active). Read-only. Useful before creating a student under a coach.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {},
+    },
+  },
+  {
+    name: 'create_student',
+    description:
+      'Propose creating a new student in public.students (regular academy roster, NOT pawn_batch_students). Always confirm with the Master Admin first — this returns a confirmation preview instead of writing immediately.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        full_name: {
+          type: 'STRING',
+          description: 'Full name of the student, e.g. "Archit Balaji".',
+        },
+        coach_name: {
+          type: 'STRING',
+          description: 'Name of the assigned coach to look up in public.coaches, e.g. "Naveen" or "John".',
+        },
+        assigned_coach_id: {
+          type: 'STRING',
+          description: 'Optional exact coach UUID if already known from list_coaches.',
+        },
+        class_type: {
+          type: 'STRING',
+          enum: ['offline_group', 'online_group_8', 'online_group_4', 'one_on_one'],
+          description:
+            'Class format: "online_group_8" (default for generic "Group session"), "online_group_4", "offline_group", or "one_on_one" (for private/1-on-1).',
+        },
+        fee_plan: {
+          type: 'STRING',
+          description: 'Optional fee plan label, e.g. "Group Session (16 classes)" or "Online Group of 8".',
+        },
+        batch_start_date: {
+          type: 'STRING',
+          description: 'Optional batch start date in YYYY-MM-DD format (e.g. "2026-11-15").',
+        },
+        package_size: {
+          type: 'NUMBER',
+          description: 'Number of classes in the batch/package (e.g. 8, 12, 16, 20). Defaults to 8.',
+        },
+        balance_classes: {
+          type: 'NUMBER',
+          description:
+            'Opening class balance. Defaults to package_size when payment is due after the batch, or 0 if not prepaid yet.',
+        },
+        country: {
+          type: 'STRING',
+          description: 'Optional country (default "India").',
+        },
+        timezone: {
+          type: 'STRING',
+          description: 'Optional IANA timezone (default "Asia/Kolkata", "America/New_York" for USA).',
+        },
+        currency: {
+          type: 'STRING',
+          enum: ['INR', 'USD', 'GBP', 'EUR', 'SGD', 'AED'],
+          description: 'Optional billing currency (default "INR").',
+        },
+        parent_name: { type: 'STRING', description: 'Optional parent name.' },
+        parent_phone: { type: 'STRING', description: 'Optional parent phone/WhatsApp number.' },
+        email: { type: 'STRING', description: 'Optional student/parent email.' },
+        status: {
+          type: 'STRING',
+          enum: ['active', 'paused', 'trial', 'inactive', 'graduated'],
+          description: 'Optional student status (default "active").',
+        },
+        notes: {
+          type: 'STRING',
+          description: 'Optional notes (e.g. "Payment due after 16 classes").',
+        },
+      },
+      required: ['full_name'],
     },
   },
   {
@@ -474,6 +603,94 @@ Deno.serve(async (req: Request) => {
         });
       }
 
+      if (action === 'create_student') {
+        const fullName = String(params.full_name ?? '').trim();
+        if (!fullName) {
+          return jsonResponse({ error: 'Missing required param: full_name.' }, 400);
+        }
+
+        // Generate next unique student_code (CCC-YYYY-NNN)
+        const currentYear = Number(getTodayIstInfo().isoDate.slice(0, 4)) || new Date().getFullYear();
+        const { data: existingCodes } = await adminClient
+          .from('students')
+          .select('student_code')
+          .limit(5000);
+        let maxSeq = 0;
+        for (const row of existingCodes ?? []) {
+          const m = String(row.student_code ?? '').match(/CCC-\d{4}-(\d+)/);
+          if (m) {
+            const n = Number(m[1]);
+            if (n > maxSeq) maxSeq = n;
+          }
+        }
+        const studentCode = `CCC-${currentYear}-${String(maxSeq + 1).padStart(3, '0')}`;
+
+        const classType = normalizeClassType(params.class_type);
+        const feePlan =
+          String(params.fee_plan ?? '').trim() ||
+          DEFAULT_FEE_PLAN_BY_TYPE[classType] ||
+          'Online Group of 8';
+        const rawPkg = Number(params.package_size);
+        const packageSize = Number.isFinite(rawPkg) && rawPkg > 0 ? Math.round(rawPkg) : 8;
+        const rawBal = params.balance_classes;
+        const balanceClasses =
+          rawBal !== undefined && rawBal !== null && rawBal !== '' && Number.isFinite(Number(rawBal))
+            ? Math.round(Number(rawBal) * 100) / 100
+            : 0;
+        const batchStartDate = String(params.batch_start_date ?? '').trim() || null;
+        const country = String(params.country ?? '').trim() || 'India';
+        const timezone =
+          String(params.timezone ?? '').trim() ||
+          (country.toLowerCase().includes('usa') || country.toLowerCase().includes('united states')
+            ? 'America/New_York'
+            : 'Asia/Kolkata');
+        const rawCurrency = String(params.currency ?? 'INR').trim().toUpperCase();
+        const currency = VALID_CURRENCIES.has(rawCurrency) ? rawCurrency : 'INR';
+        const rawStatus = String(params.status ?? 'active').trim().toLowerCase();
+        const status = VALID_STUDENT_STATUSES.has(rawStatus) ? rawStatus : 'active';
+        const parentPhone = String(params.parent_phone ?? '').trim() || null;
+        const assignedCoachId = String(params.assigned_coach_id ?? '').trim() || null;
+
+        const insertPayload = {
+          student_code: studentCode,
+          full_name: fullName,
+          email: String(params.email ?? '').trim() || null,
+          phone: parentPhone,
+          parent_name: String(params.parent_name ?? '').trim() || null,
+          parent_phone: parentPhone,
+          batch_start_date: batchStartDate,
+          package_size: packageSize,
+          country,
+          timezone,
+          currency,
+          assigned_coach_id: assignedCoachId,
+          class_type: classType,
+          fee_plan: feePlan,
+          balance_classes: balanceClasses,
+          status,
+          joined_at: batchStartDate || getTodayIstInfo().isoDate,
+          notes: String(params.notes ?? '').trim() || null,
+        };
+
+        const { data: created, error: insErr } = await adminClient
+          .from('students')
+          .insert([insertPayload])
+          .select('*')
+          .single();
+
+        if (insErr) {
+          return jsonResponse({ error: `Failed to create student: ${insErr.message}` }, 500);
+        }
+
+        return jsonResponse({
+          success: true,
+          executed: true,
+          refresh_target: 'students',
+          data: created,
+          reply: `Created student **${created.full_name}** (${created.student_code}) under ${String(params.coach_display ?? 'Unassigned')} · ${feePlan} · ${packageSize} classes.`,
+        });
+      }
+
       return jsonResponse({ error: `Unsupported action: "${String(action)}".` }, 400);
     }
 
@@ -498,7 +715,11 @@ Deno.serve(async (req: Request) => {
 Current date (IST): ${today.ddmmyyyy} (${today.isoDate}), yesterday (IST): ${today.yesterdayIso}, default current month: ${today.monthYear}.
 
 Rules:
-- Use the provided tools to query public.pawn_batch_students, public.pawn_batch_payments, and public.attendance_logs (read-only), or propose confirmed updates on public.pawn_batch_students / public.pawn_batch_payments.
+- Use the provided tools to query public.pawn_batch_students, public.pawn_batch_payments, public.attendance_logs, and public.coaches (read-only), or propose confirmed updates on public.pawn_batch_students, public.pawn_batch_payments, and public.students (via create_student).
+- For creating a regular academy student (e.g. "create a new student Archit Balaji (Group session) under coach Naveen, start date 15 November, batch size 16 classes, payment due after 16 classes"), call create_student directly with the parsed fields (full_name, coach_name, class_type, batch_start_date as YYYY-MM-DD, package_size, balance_classes, notes).
+  - If the user mentions "payment due after X classes", set package_size to X, balance_classes to X (so balance counts down from X to 0 when renewal is due), and include "Payment due after X classes" in notes.
+  - For a generic "Group session", use class_type: "online_group_8" and fee_plan: "Group Session (X classes)" (or "Private 1-on-1" for private/1-on-1).
+  - If the user omits the year on a date (e.g. "15 November"), use the current year (${today.isoDate.slice(0, 4)}).
 - For attendance questions (e.g. "How many classes happened yesterday across all coaches?", "How many classes did Coach John take this month?"), call get_attendance_summary with exact YYYY-MM-DD dates in IST.
 - Before calling update_pawn_payment or update_pawn_student_status, ALWAYS call search_pawn_student first to get the exact pawn_student_id UUID.
 - If search_pawn_student returns multiple matching students, DO NOT guess — ask the Master Admin to clarify which student (mentioning batch_label and phone).
@@ -551,7 +772,7 @@ Rules:
         if (searchErr) {
           contents.push({ role: 'model', parts: modelContent.parts });
           contents.push({
-            role: 'function',
+            role: 'user',
             parts: [{ functionResponse: { name, response: { error: searchErr.message } } }],
           });
           continue;
@@ -580,7 +801,7 @@ Rules:
 
         contents.push({ role: 'model', parts: modelContent.parts });
         contents.push({
-          role: 'function',
+          role: 'user',
           parts: [
             {
               functionResponse: {
@@ -612,7 +833,7 @@ Rules:
         if (stuErr) {
           contents.push({ role: 'model', parts: modelContent.parts });
           contents.push({
-            role: 'function',
+            role: 'user',
             parts: [{ functionResponse: { name, response: { error: stuErr.message } } }],
           });
           continue;
@@ -646,7 +867,7 @@ Rules:
 
         contents.push({ role: 'model', parts: modelContent.parts });
         contents.push({
-          role: 'function',
+          role: 'user',
           parts: [
             {
               functionResponse: {
@@ -665,7 +886,39 @@ Rules:
         continue;
       }
 
-      // READ-ONLY TOOL 3: get_attendance_summary
+      // READ-ONLY TOOL 3: list_coaches
+      if (name === 'list_coaches') {
+        const { data: coachRows, error: cErr } = await adminClient
+          .from('coaches')
+          .select('id, name, title, active')
+          .order('name', { ascending: true })
+          .limit(200);
+
+        contents.push({ role: 'model', parts: modelContent.parts });
+        contents.push({
+          role: 'user',
+          parts: [
+            {
+              functionResponse: {
+                name,
+                response: cErr
+                  ? { error: cErr.message }
+                  : {
+                      coaches: (coachRows ?? []).map((c) => ({
+                        id: c.id,
+                        display_name: `${c.title ? `${c.title} ` : ''}${c.name}`.trim(),
+                        name: c.name,
+                        active: c.active,
+                      })),
+                    },
+              },
+            },
+          ],
+        });
+        continue;
+      }
+
+      // READ-ONLY TOOL 4: get_attendance_summary
       if (name === 'get_attendance_summary') {
         const startDate = String(args.start_date ?? today.yesterdayIso).trim();
         const endDate = String(args.end_date ?? startDate).trim();
@@ -689,7 +942,7 @@ Rules:
         if (coachFilter && matchingCoachIds.length === 0) {
           contents.push({ role: 'model', parts: modelContent.parts });
           contents.push({
-            role: 'function',
+            role: 'user',
             parts: [
               {
                 functionResponse: {
@@ -754,7 +1007,7 @@ Rules:
         if (queryError) {
           contents.push({ role: 'model', parts: modelContent.parts });
           contents.push({
-            role: 'function',
+            role: 'user',
             parts: [{ functionResponse: { name, response: { error: queryError } } }],
           });
           continue;
@@ -814,7 +1067,7 @@ Rules:
 
         contents.push({ role: 'model', parts: modelContent.parts });
         contents.push({
-          role: 'function',
+          role: 'user',
           parts: [
             {
               functionResponse: {
@@ -839,7 +1092,154 @@ Rules:
         continue;
       }
 
-      // WRITE TOOL 1 (CONFIRMATION REQUIRED — DO NOT EXECUTE YET)
+      // WRITE TOOL 1 (CONFIRMATION REQUIRED — DO NOT EXECUTE YET): create_student
+      if (name === 'create_student') {
+        const fullName = String(args.full_name ?? '').trim();
+        if (!fullName) {
+          contents.push({ role: 'model', parts: modelContent.parts });
+          contents.push({
+            role: 'user',
+            parts: [
+              {
+                functionResponse: {
+                  name,
+                  response: { error: 'full_name is required to create a student.' },
+                },
+              },
+            ],
+          });
+          continue;
+        }
+
+        const requestedCoachId = String(args.assigned_coach_id ?? '').trim();
+        const requestedCoachName = String(args.coach_name ?? '').trim();
+        let resolvedCoachId: string | null = null;
+        let resolvedCoachDisplay = 'Unassigned';
+
+        if (requestedCoachId || requestedCoachName) {
+          const { data: coachesList } = await adminClient
+            .from('coaches')
+            .select('id, name, title, active')
+            .limit(500);
+          const pool = coachesList ?? [];
+
+          if (requestedCoachId) {
+            const byId = pool.find((c) => c.id === requestedCoachId);
+            if (byId) {
+              resolvedCoachId = byId.id;
+              resolvedCoachDisplay = `${byId.title ? `${byId.title} ` : ''}${byId.name}`.trim();
+            }
+          }
+
+          if (!resolvedCoachId && requestedCoachName) {
+            const needle = cleanCoachSearchTerm(requestedCoachName);
+            const exact = pool.find((c) => {
+              const n = c.name.trim().toLowerCase();
+              const full = `${c.title ? `${c.title} ` : ''}${c.name}`.trim().toLowerCase();
+              return n === needle || full === needle;
+            });
+            if (exact) {
+              resolvedCoachId = exact.id;
+              resolvedCoachDisplay = `${exact.title ? `${exact.title} ` : ''}${exact.name}`.trim();
+            } else {
+              const partial = pool.filter((c) =>
+                `${c.title ? `${c.title} ` : ''}${c.name}`.toLowerCase().includes(needle),
+              );
+              if (partial.length === 1) {
+                resolvedCoachId = partial[0].id;
+                resolvedCoachDisplay = `${partial[0].title ? `${partial[0].title} ` : ''}${partial[0].name}`.trim();
+              } else if (partial.length > 1) {
+                contents.push({ role: 'model', parts: modelContent.parts });
+                contents.push({
+                  role: 'user',
+                  parts: [
+                    {
+                      functionResponse: {
+                        name,
+                        response: {
+                          error: `Multiple coaches matched "${requestedCoachName}". Ask the Master Admin to clarify which coach.`,
+                          matches: partial.map((c) => ({
+                            id: c.id,
+                            name: `${c.title ? `${c.title} ` : ''}${c.name}`.trim(),
+                          })),
+                        },
+                      },
+                    },
+                  ],
+                });
+                continue;
+              } else {
+                // Coach not found in DB — ask user or confirm unassigned
+                resolvedCoachDisplay = `Unassigned (no coach matched "${requestedCoachName}")`;
+              }
+            }
+          }
+        }
+
+        const classType = normalizeClassType(args.class_type);
+        const rawPkg = Number(args.package_size);
+        const packageSize = Number.isFinite(rawPkg) && rawPkg > 0 ? Math.round(rawPkg) : 8;
+        const notesText = String(args.notes ?? '').trim();
+        const feePlan =
+          String(args.fee_plan ?? '').trim() ||
+          DEFAULT_FEE_PLAN_BY_TYPE[classType] ||
+          'Online Group of 8';
+        const rawBal = args.balance_classes;
+        const balanceClasses =
+          rawBal !== undefined && rawBal !== null && rawBal !== '' && Number.isFinite(Number(rawBal))
+            ? Math.round(Number(rawBal) * 100) / 100
+            : /due\s+after/i.test(notesText)
+              ? packageSize
+              : 0;
+        const batchStartDate = String(args.batch_start_date ?? '').trim() || null;
+        const country = String(args.country ?? '').trim() || 'India';
+        const timezone =
+          String(args.timezone ?? '').trim() ||
+          (country.toLowerCase().includes('usa') || country.toLowerCase().includes('united states')
+            ? 'America/New_York'
+            : 'Asia/Kolkata');
+        const rawCurrency = String(args.currency ?? 'INR').trim().toUpperCase();
+        const currency = VALID_CURRENCIES.has(rawCurrency) ? rawCurrency : 'INR';
+        const rawStatus = String(args.status ?? 'active').trim().toLowerCase();
+        const status = VALID_STUDENT_STATUSES.has(rawStatus) ? rawStatus : 'active';
+
+        const summaryLines = [
+          `Student: ${fullName}`,
+          `Coach: ${resolvedCoachDisplay}`,
+          `Program: ${feePlan} (${classType})`,
+          `Start Date: ${batchStartDate ?? today.isoDate}`,
+          `Batch Size: ${packageSize} classes · Opening Balance: ${balanceClasses}`,
+          `Location/Currency: ${country} · ${timezone} · ${currency}`,
+          ...(notesText ? [`Notes: ${notesText}`] : []),
+        ];
+
+        return jsonResponse({
+          requires_confirmation: true,
+          action: 'create_student',
+          summary: summaryLines.join('\n'),
+          params: {
+            full_name: fullName,
+            assigned_coach_id: resolvedCoachId,
+            coach_display: resolvedCoachDisplay,
+            class_type: classType,
+            fee_plan: feePlan,
+            batch_start_date: batchStartDate,
+            package_size: packageSize,
+            balance_classes: balanceClasses,
+            country,
+            timezone,
+            currency,
+            parent_name: String(args.parent_name ?? '').trim() || null,
+            parent_phone: String(args.parent_phone ?? '').trim() || null,
+            email: String(args.email ?? '').trim() || null,
+            status,
+            notes: notesText || null,
+          },
+          reply: `Please confirm creating **${fullName}** in the main **Students** roster:`,
+        });
+      }
+
+      // WRITE TOOL 2 (CONFIRMATION REQUIRED — DO NOT EXECUTE YET)
       if (name === 'update_pawn_payment') {
         const pawnStudentId = String(args.pawn_student_id ?? '').trim();
         const monthLabel = String(args.month_label ?? today.monthYear).trim();
@@ -854,7 +1254,7 @@ Rules:
         if (!stu) {
           contents.push({ role: 'model', parts: modelContent.parts });
           contents.push({
-            role: 'function',
+            role: 'user',
             parts: [
               {
                 functionResponse: {
@@ -893,7 +1293,7 @@ Rules:
         });
       }
 
-      // WRITE TOOL 2 (CONFIRMATION REQUIRED — DO NOT EXECUTE YET)
+      // WRITE TOOL 3 (CONFIRMATION REQUIRED — DO NOT EXECUTE YET)
       if (name === 'update_pawn_student_status') {
         const pawnStudentId = String(args.pawn_student_id ?? '').trim();
         const status = String(args.status ?? '').trim().toLowerCase();
@@ -911,7 +1311,7 @@ Rules:
         if (!stu) {
           contents.push({ role: 'model', parts: modelContent.parts });
           contents.push({
-            role: 'function',
+            role: 'user',
             parts: [
               {
                 functionResponse: {

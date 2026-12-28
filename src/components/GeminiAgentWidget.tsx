@@ -14,9 +14,10 @@ import { useAuth } from '../context/AuthContext';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
 export const PAWN_DATA_UPDATED_EVENT = 'ccc:pawn-data-updated';
+export const STUDENTS_DATA_UPDATED_EVENT = 'ccc:students-data-updated';
 
 interface PendingAction {
-  action: 'update_pawn_payment' | 'update_pawn_student_status';
+  action: 'update_pawn_payment' | 'update_pawn_student_status' | 'create_student';
   summary: string;
   params: Record<string, unknown>;
   status: 'pending' | 'confirming' | 'confirmed' | 'cancelled' | 'failed';
@@ -232,8 +233,12 @@ export function GeminiAgentWidget() {
         },
       ]);
 
-      // Notify active Pawn Batch page to reload live data immediately
-      window.dispatchEvent(new CustomEvent(PAWN_DATA_UPDATED_EVENT));
+      // Notify the relevant active page to reload live Supabase data immediately
+      if (res.refresh_target === 'students' || pending.action === 'create_student') {
+        window.dispatchEvent(new CustomEvent(STUDENTS_DATA_UPDATED_EVENT));
+      } else {
+        window.dispatchEvent(new CustomEvent(PAWN_DATA_UPDATED_EVENT));
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to execute confirmed update.';
       setMessages((prev) =>
@@ -359,14 +364,16 @@ export function GeminiAgentWidget() {
                       <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-900">
                         <ShieldAlert className="h-3.5 w-3.5 text-amber-600" />
                         <span>
-                          {msg.pendingAction.action === 'update_pawn_payment'
-                            ? 'Confirm Payment Update'
-                            : 'Confirm Status Change'}
+                          {msg.pendingAction.action === 'create_student'
+                            ? 'Confirm New Student'
+                            : msg.pendingAction.action === 'update_pawn_payment'
+                              ? 'Confirm Payment Update'
+                              : 'Confirm Status Change'}
                         </span>
                       </div>
-                      <p className="mt-1.5 text-[11px] font-medium text-navy-900">
+                      <div className="mt-1.5 text-[11px] font-medium text-navy-900 whitespace-pre-line leading-relaxed">
                         {msg.pendingAction.summary}
-                      </p>
+                      </div>
 
                       {msg.pendingAction.status === 'pending' && (
                         <div className="mt-3 flex items-center gap-2">
