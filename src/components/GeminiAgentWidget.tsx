@@ -32,8 +32,8 @@ interface ChatMessage {
 }
 
 const STARTER_PROMPTS = [
+  'How many classes happened yesterday across all coaches?',
   "Who hasn't paid in Pawn 2 for December 2026?",
-  'Search Aadhav',
   'Mark Aadhav paid 1500 today for December 2026',
 ];
 

@@ -51,17 +51,28 @@ function jsonResponse(payload: Record<string, unknown>, status = 200) {
   });
 }
 
-function getTodayIstInfo(): { ddmmyyyy: string; monthYear: string; isoDate: string } {
+function getTodayIstInfo(): {
+  ddmmyyyy: string;
+  monthYear: string;
+  isoDate: string;
+  yesterdayIso: string;
+} {
   const now = new Date();
-  const istParts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Kolkata',
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  }).formatToParts(now);
-  const day = istParts.find((p) => p.type === 'day')?.value ?? '01';
-  const month = istParts.find((p) => p.type === 'month')?.value ?? '01';
-  const year = istParts.find((p) => p.type === 'year')?.value ?? '2026';
+  const formatIstIso = (dateObj: Date) => {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    }).formatToParts(dateObj);
+    const d = parts.find((p) => p.type === 'day')?.value ?? '01';
+    const m = parts.find((p) => p.type === 'month')?.value ?? '01';
+    const y = parts.find((p) => p.type === 'year')?.value ?? '2026';
+    return { day: d, month: m, year: y, iso: `${y}-${m}-${d}` };
+  };
+
+  const today = formatIstIso(now);
+  const yesterday = formatIstIso(new Date(now.getTime() - 24 * 60 * 60 * 1000));
 
   const monthName = new Intl.DateTimeFormat('en-US', {
     timeZone: 'Asia/Kolkata',
@@ -69,9 +80,10 @@ function getTodayIstInfo(): { ddmmyyyy: string; monthYear: string; isoDate: stri
   }).format(now);
 
   return {
-    ddmmyyyy: `${day}.${month}.${year}`,
-    monthYear: `${monthName} ${year}`,
-    isoDate: `${year}-${month}-${day}`,
+    ddmmyyyy: `${today.day}.${today.month}.${today.year}`,
+    monthYear: `${monthName} ${today.year}`,
+    isoDate: today.iso,
+    yesterdayIso: yesterday.iso,
   };
 }
 
@@ -172,6 +184,29 @@ const TOOL_DECLARATIONS = [
         },
       },
       required: ['month_label'],
+    },
+  },
+  {
+    name: 'get_attendance_summary',
+    description:
+      'Query public.attendance_logs for a date range (inclusive YYYY-MM-DD) across all coaches or a specific coach. Returns total classes (present), status breakdown, total classes_deducted (supports 0.5 decimals), total coach_fee, per-coach counts, per-date counts, and sample log details. Read-only.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        start_date: {
+          type: 'STRING',
+          description: 'Start date inclusive in YYYY-MM-DD format (e.g. "2026-12-27").',
+        },
+        end_date: {
+          type: 'STRING',
+          description: 'End date inclusive in YYYY-MM-DD format (defaults to start_date if omitted).',
+        },
+        coach_name: {
+          type: 'STRING',
+          description: 'Optional partial coach name to filter by (e.g. "John", "Santhosh").',
+        },
+      },
+      required: ['start_date'],
     },
   },
   {
@@ -460,10 +495,11 @@ Deno.serve(async (req: Request) => {
 
     const today = getTodayIstInfo();
     const systemInstruction = `You are the internal AI Command Assistant for Coimbatore Chess Centre (Master Admin only).
-Current date (IST): ${today.ddmmyyyy} (${today.isoDate}), default current month: ${today.monthYear}.
+Current date (IST): ${today.ddmmyyyy} (${today.isoDate}), yesterday (IST): ${today.yesterdayIso}, default current month: ${today.monthYear}.
 
 Rules:
-- Use the provided tools to query or propose updates ONLY on public.pawn_batch_students and public.pawn_batch_payments.
+- Use the provided tools to query public.pawn_batch_students, public.pawn_batch_payments, and public.attendance_logs (read-only), or propose confirmed updates on public.pawn_batch_students / public.pawn_batch_payments.
+- For attendance questions (e.g. "How many classes happened yesterday across all coaches?", "How many classes did Coach John take this month?"), call get_attendance_summary with exact YYYY-MM-DD dates in IST.
 - Before calling update_pawn_payment or update_pawn_student_status, ALWAYS call search_pawn_student first to get the exact pawn_student_id UUID.
 - If search_pawn_student returns multiple matching students, DO NOT guess — ask the Master Admin to clarify which student (mentioning batch_label and phone).
 - When the admin says "paid 1500 today", format payment_text as "1500(${today.ddmmyyyy})" (always DD.MM.YYYY in parentheses).
@@ -621,6 +657,180 @@ Rules:
                   total_active_checked: stuList.length,
                   unpaid_count: unpaid.length,
                   unpaid_students: unpaid,
+                },
+              },
+            },
+          ],
+        });
+        continue;
+      }
+
+      // READ-ONLY TOOL 3: get_attendance_summary
+      if (name === 'get_attendance_summary') {
+        const startDate = String(args.start_date ?? today.yesterdayIso).trim();
+        const endDate = String(args.end_date ?? startDate).trim();
+        const coachFilter = String(args.coach_name ?? '').trim().toLowerCase();
+
+        const [coachesRes, studentsRes] = await Promise.all([
+          adminClient.from('coaches').select('id, name, title').limit(500),
+          adminClient.from('students').select('id, full_name').limit(3000),
+        ]);
+
+        const coachMap = new Map<string, string>();
+        const matchingCoachIds: string[] = [];
+        for (const c of coachesRes.data ?? []) {
+          const display = `${c.title ? `${c.title} ` : ''}${c.name}`.trim();
+          coachMap.set(c.id, display);
+          if (coachFilter && display.toLowerCase().includes(coachFilter)) {
+            matchingCoachIds.push(c.id);
+          }
+        }
+
+        if (coachFilter && matchingCoachIds.length === 0) {
+          contents.push({ role: 'model', parts: modelContent.parts });
+          contents.push({
+            role: 'function',
+            parts: [
+              {
+                functionResponse: {
+                  name,
+                  response: {
+                    start_date: startDate,
+                    end_date: endDate,
+                    error: `No coach found matching "${args.coach_name}".`,
+                    available_coaches: Array.from(coachMap.values()),
+                  },
+                },
+              },
+            ],
+          });
+          continue;
+        }
+
+        const studentMap = new Map<string, string>();
+        for (const s of studentsRes.data ?? []) {
+          studentMap.set(s.id, s.full_name);
+        }
+
+        const allLogs: Array<{
+          id: string;
+          student_id: string;
+          coach_id: string | null;
+          session_date: string;
+          session_time: string | null;
+          status: string;
+          classes_deducted: number | string;
+          coach_fee: number | string | null;
+          notes: string | null;
+        }> = [];
+        let from = 0;
+        const pageSize = 1000;
+        let queryError: string | null = null;
+
+        while (true) {
+          let q = adminClient
+            .from('attendance_logs')
+            .select('id, student_id, coach_id, session_date, session_time, status, classes_deducted, coach_fee, notes')
+            .gte('session_date', startDate)
+            .lte('session_date', endDate)
+            .order('session_date', { ascending: false })
+            .range(from, from + pageSize - 1);
+
+          if (coachFilter && matchingCoachIds.length > 0) {
+            q = q.in('coach_id', matchingCoachIds);
+          }
+
+          const { data: page, error: logErr } = await q;
+          if (logErr) {
+            queryError = logErr.message;
+            break;
+          }
+          const rows = page ?? [];
+          allLogs.push(...rows);
+          if (rows.length < pageSize || allLogs.length >= 5000) break;
+          from += pageSize;
+        }
+
+        if (queryError) {
+          contents.push({ role: 'model', parts: modelContent.parts });
+          contents.push({
+            role: 'function',
+            parts: [{ functionResponse: { name, response: { error: queryError } } }],
+          });
+          continue;
+        }
+
+        const statusCounts: Record<string, number> = {};
+        let presentCount = 0;
+        let totalDeducted = 0;
+        let totalCoachFees = 0;
+        const byCoach = new Map<string, { coach: string; present: number; total_logs: number; deducted: number; coach_fees: number }>();
+        const byDate = new Map<string, { session_date: string; present: number; total_logs: number }>();
+
+        for (const row of allLogs) {
+          statusCounts[row.status] = (statusCounts[row.status] ?? 0) + 1;
+          const isPresent = row.status === 'present';
+          const deducted = Number(row.classes_deducted ?? 0) || 0;
+          const fee = Number(row.coach_fee ?? 0) || 0;
+
+          if (isPresent) presentCount++;
+          totalDeducted += deducted;
+          totalCoachFees += fee;
+
+          const coachLabel = row.coach_id ? coachMap.get(row.coach_id) ?? 'Unknown Coach' : 'Unassigned';
+          const coachEntry = byCoach.get(coachLabel) ?? {
+            coach: coachLabel,
+            present: 0,
+            total_logs: 0,
+            deducted: 0,
+            coach_fees: 0,
+          };
+          coachEntry.total_logs++;
+          if (isPresent) coachEntry.present++;
+          coachEntry.deducted = Math.round((coachEntry.deducted + deducted) * 100) / 100;
+          coachEntry.coach_fees = Math.round((coachEntry.coach_fees + fee) * 100) / 100;
+          byCoach.set(coachLabel, coachEntry);
+
+          const dateEntry = byDate.get(row.session_date) ?? {
+            session_date: row.session_date,
+            present: 0,
+            total_logs: 0,
+          };
+          dateEntry.total_logs++;
+          if (isPresent) dateEntry.present++;
+          byDate.set(row.session_date, dateEntry);
+        }
+
+        const sampleLogs = allLogs.slice(0, 30).map((row) => ({
+          session_date: row.session_date,
+          session_time: row.session_time,
+          student_name: studentMap.get(row.student_id) ?? 'Unknown Student',
+          coach_name: row.coach_id ? coachMap.get(row.coach_id) ?? 'Unknown Coach' : 'Unassigned',
+          status: row.status,
+          classes_deducted: Number(row.classes_deducted ?? 0),
+          coach_fee: Number(row.coach_fee ?? 0),
+          notes: row.notes,
+        }));
+
+        contents.push({ role: 'model', parts: modelContent.parts });
+        contents.push({
+          role: 'function',
+          parts: [
+            {
+              functionResponse: {
+                name,
+                response: {
+                  start_date: startDate,
+                  end_date: endDate,
+                  coach_filter: coachFilter || 'All coaches',
+                  total_logs: allLogs.length,
+                  present_classes: presentCount,
+                  status_counts: statusCounts,
+                  total_classes_deducted: Math.round(totalDeducted * 100) / 100,
+                  total_coach_fees_inr: Math.round(totalCoachFees * 100) / 100,
+                  by_coach: Array.from(byCoach.values()).sort((a, b) => b.present - a.present),
+                  by_date: Array.from(byDate.values()).sort((a, b) => b.session_date.localeCompare(a.session_date)),
+                  sample_logs: sampleLogs,
                 },
               },
             },
