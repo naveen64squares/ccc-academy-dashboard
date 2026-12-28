@@ -280,11 +280,62 @@ export const PAWN_PAYMENT_STATUS_META: Record<
   { label: string; filterLabel: string; tone: 'green' | 'amber' | 'red' | 'slate' | 'blue' }
 > = {
   paid: { label: 'Paid', filterLabel: 'Paid', tone: 'green' },
-  unpaid: { label: 'Pending', filterLabel: 'Unpaid / Pending (paid? or blank)', tone: 'amber' },
-  reminder: { label: 'Reminder Sent', filterLabel: 'Reminder Sent', tone: 'blue' },
+  unpaid: { label: 'Pending', filterLabel: 'Unpaid / Pending (paid? or blank)', tone: 'slate' },
+  reminder: { label: 'Reminder Sent', filterLabel: 'Reminder Sent', tone: 'amber' },
   reminder_2nd: { label: '2nd Reminder Sent', filterLabel: '2nd Reminder Sent', tone: 'red' },
   break: { label: 'Break / Not Picking', filterLabel: 'Break / Not Picking', tone: 'slate' },
 };
+
+const FULL_MONTH_NAMES = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+export function getNextMonthLabel(monthLabel: string): string {
+  const parsed = parseMonthHeader(monthLabel);
+  if (!parsed) return 'January 2027';
+  const year = Math.floor(parsed.sortKey / 100);
+  const monthIdx = parsed.sortKey % 100;
+  if (monthIdx === 11) {
+    return `January ${year + 1}`;
+  }
+  return `${FULL_MONTH_NAMES[monthIdx + 1]} ${year}`;
+}
+
+export function buildPawnReminderWhatsAppUrl(
+  phone: string | null | undefined,
+  studentName: string,
+  parentName: string | null | undefined,
+  monthYear: string,
+  step: 1 | 2,
+): string | null {
+  const digits = String(phone ?? '').replace(/\D/g, '');
+  if (digits.length < 7) return null;
+  const normalizedDigits = digits.length === 10 ? `91${digits}` : digits;
+
+  const greeting = parentName?.trim() || 'Parent';
+  const parsedMonth = parseMonthHeader(monthYear);
+  const monthOnly = parsedMonth
+    ? FULL_MONTH_NAMES[parsedMonth.sortKey % 100]
+    : monthYear.split(/\s+/)[0] || monthYear;
+
+  const msg =
+    step === 1
+      ? `Hi ${greeting}, hope ${studentName} is enjoying the chess sessions and the classes are going well! 😊 This is a friendly reminder to kindly pay the fees for ${monthYear} on or before the 7th of ${monthOnly}. Thank you! – Coimbatore Chess Centre`
+      : `Hi ${greeting}, friendly reminder that today (7th ${monthOnly}) is the last date to make the fee payment for ${studentName} for ${monthYear}. Kindly complete the payment today and share the screenshot/details. Thank you! – Coimbatore Chess Centre`;
+
+  return `https://wa.me/${normalizedDigits}?text=${encodeURIComponent(msg)}`;
+}
 
 export function getPawnCellTone(text: string | null | undefined): string {
   const raw = String(text ?? '').trim();

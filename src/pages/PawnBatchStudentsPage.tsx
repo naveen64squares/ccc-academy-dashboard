@@ -25,6 +25,7 @@ import { useAuth } from '../context/AuthContext';
 import {
   buildPawnWhatsAppUrl,
   classifyPawnPaymentStatus,
+  getNextMonthLabel,
   getPawnCellTone,
   parseMonthHeader,
   parsePawnPaymentText,
@@ -42,6 +43,7 @@ import type {
 
 const DEMO_STUDENTS_KEY = 'ccc_demo_pawn_batch_students_v1';
 const DEMO_PAYMENTS_KEY = 'ccc_demo_pawn_batch_payments_v1';
+const CUSTOM_MONTHS_KEY = 'ccc_pawn_custom_months_v1';
 const DEFAULT_MONTHS = ['December 2026', 'November 2026', 'October 2026', 'September 2026', 'August 2026', 'July 2026'];
 const PAGE_SIZE = 1000;
 
@@ -117,7 +119,9 @@ export function PawnBatchStudentsPage() {
 
   const [students, setStudents] = useState<PawnBatchStudent[]>([]);
   const [payments, setPayments] = useState<PawnBatchPayment[]>([]);
-  const [customMonths, setCustomMonths] = useState<string[]>([]);
+  const [customMonths, setCustomMonths] = useState<string[]>(() =>
+    readDemoStorage<string[]>(CUSTOM_MONTHS_KEY, []),
+  );
   const [loading, setLoading] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
 
@@ -279,6 +283,22 @@ export function PawnBatchStudentsPage() {
   }, [allMonthsSorted, monthWindow]);
 
   const latestMonth = allMonthsSorted[0] ?? 'December 2026';
+  const nextMonthLabel = useMemo(() => getNextMonthLabel(latestMonth), [latestMonth]);
+
+  const ensureMonthColumn = (monthLabel: string) => {
+    const normalized = parseMonthHeader(monthLabel)?.label ?? monthLabel.trim();
+    if (!normalized) return;
+    setCustomMonths((prev) => {
+      if (prev.includes(normalized)) return prev;
+      const next = [normalized, ...prev];
+      try {
+        window.localStorage.setItem(CUSTOM_MONTHS_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
 
   const activeStudentsAll = useMemo(
     () => students.filter((s) => s.status === 'active'),
@@ -614,9 +634,17 @@ export function PawnBatchStudentsPage() {
     const raw = newMonthInput.trim();
     if (!raw) return;
     const normalized = parseMonthHeader(raw)?.label ?? raw;
-    setCustomMonths((prev) => (prev.includes(normalized) ? prev : [normalized, ...prev]));
+    ensureMonthColumn(normalized);
     setShowAddMonth(false);
-    showSuccess(`Added month column "${normalized}".`);
+    showSuccess(`Added month column "${normalized}". Active students start blank/pending for ${normalized}.`);
+  };
+
+  const handleCreateNextMonth = () => {
+    ensureMonthColumn(nextMonthLabel);
+    setPaymentStatusFilter('all');
+    showSuccess(
+      `Created "${nextMonthLabel}" column. All active students start blank/pending for ${nextMonthLabel} without altering ${latestMonth} history.`,
+    );
   };
 
   return (
@@ -644,7 +672,19 @@ export function PawnBatchStudentsPage() {
           )}
           <button
             type="button"
-            onClick={() => setShowAddMonth(true)}
+            onClick={handleCreateNextMonth}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 shadow-sm transition-colors hover:bg-amber-100"
+            title={`Add ${nextMonthLabel} column for all students without changing ${latestMonth}`}
+          >
+            <Plus className="h-4 w-4 text-amber-700" />
+            Create {nextMonthLabel} Column
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setNewMonthInput(nextMonthLabel);
+              setShowAddMonth(true);
+            }}
             className="btn-secondary"
           >
             <Plus className="h-4 w-4" />
@@ -1272,6 +1312,7 @@ export function PawnBatchStudentsPage() {
         onEditStudent={(stu) => openEditModal(stu)}
         onToggleStatus={(stu) => void handleToggleStatus(stu)}
         onSavePayment={savePaymentCell}
+        onEnsureMonth={ensureMonthColumn}
       />
 
       {/* Import Pawn CSV Modal */}

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
+  Bell,
   Calendar,
   Check,
   History,
@@ -15,8 +16,10 @@ import {
 } from 'lucide-react';
 import { StatusBadge } from './StatusBadge';
 import {
+  buildPawnReminderWhatsAppUrl,
   buildPawnWhatsAppUrl,
   classifyPawnPaymentStatus,
+  getNextMonthLabel,
   PAWN_PAYMENT_STATUS_META,
 } from '../lib/pawnBatchCsvParser';
 import type { PawnBatchPayment, PawnBatchStudent } from '../types/database';
@@ -32,6 +35,7 @@ interface PawnBatchStudentDrawerProps {
   onEditStudent: (student: PawnBatchStudent) => void;
   onToggleStatus: (student: PawnBatchStudent) => void;
   onSavePayment: (studentId: string, monthLabel: string, rawText: string) => Promise<void>;
+  onEnsureMonth: (monthLabel: string) => void;
 }
 
 export function PawnBatchStudentDrawer({
@@ -45,16 +49,25 @@ export function PawnBatchStudentDrawer({
   onEditStudent,
   onToggleStatus,
   onSavePayment,
+  onEnsureMonth,
 }: PawnBatchStudentDrawerProps) {
   const [showAllHistory, setShowAllHistory] = useState(false);
   const [editingMonth, setEditingMonth] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
+  const [targetMonth, setTargetMonth] = useState<string>(allMonthsSorted[0] ?? 'December 2026');
+  const [reminderFeedback, setReminderFeedback] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+
+  const latestMonth = allMonthsSorted[0] ?? 'December 2026';
+  const nextMonthLabel = useMemo(() => getNextMonthLabel(latestMonth), [latestMonth]);
 
   useEffect(() => {
     setShowAllHistory(false);
     setEditingMonth(null);
     setDraft('');
+    setReminderFeedback(null);
+    setTargetMonth(latestMonth);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [student?.id]);
 
   useEffect(() => {
@@ -87,6 +100,39 @@ export function PawnBatchStudentDrawer({
     { label: 'Alternate Phone 1', value: student.alt_phone_1 },
     { label: 'Alternate Phone 2', value: student.alt_phone_2 },
   ];
+
+  const reminderPhone = student.phone || student.alt_phone_1 || student.alt_phone_2 || '';
+  const targetMonthPaymentText = paymentsByMonth?.get(targetMonth)?.payment_text ?? '';
+  const targetMonthStatus = classifyPawnPaymentStatus(targetMonthPaymentText);
+  const targetMonthMeta = PAWN_PAYMENT_STATUS_META[targetMonthStatus];
+  const targetCellKey = `${student.id}||${targetMonth}`;
+  const isTargetSaving = savingCellKey === targetCellKey;
+
+  const reminderMonthOptions = allMonthsSorted.includes(nextMonthLabel)
+    ? allMonthsSorted
+    : [nextMonthLabel, ...allMonthsSorted];
+
+  const handleSendReminder = async (step: 1 | 2) => {
+    const waReminderUrl = buildPawnReminderWhatsAppUrl(
+      reminderPhone,
+      student.student_name,
+      student.parent_name,
+      targetMonth,
+      step,
+    );
+    if (!waReminderUrl) return;
+
+    window.open(waReminderUrl, '_blank', 'noopener,noreferrer');
+
+    if (!allMonthsSorted.includes(targetMonth)) {
+      onEnsureMonth(targetMonth);
+    }
+
+    const nextText = step === 1 ? 'Reminder sent' : '2nd Reminder sent';
+    await onSavePayment(student.id, targetMonth, nextText);
+    setReminderFeedback(`Marked "${nextText}" for ${targetMonth}.`);
+    setTimeout(() => setReminderFeedback(null), 4000);
+  };
 
   const handleStartEdit = (monthLabel: string) => {
     setEditingMonth(monthLabel);
@@ -256,6 +302,89 @@ export function PawnBatchStudentDrawer({
                 );
               })}
             </div>
+          </section>
+
+          {/* Two-Step WhatsApp Fee Reminders */}
+          <section className="space-y-3 rounded-xl border border-amber-200/90 bg-amber-50/40 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-[11px] font-semibold uppercase tracking-wider text-amber-900 flex items-center gap-1.5">
+                <Bell className="h-3.5 w-3.5 text-amber-600" />
+                Fee Reminders
+              </h4>
+              <StatusBadge
+                label={targetMonthPaymentText ? targetMonthMeta.label : 'Pending'}
+                tone={targetMonthPaymentText ? targetMonthMeta.tone : 'slate'}
+                dot
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <label htmlFor="pawn-reminder-month" className="text-[11px] font-medium text-slate-600">
+                Target Month:
+              </label>
+              <select
+                id="pawn-reminder-month"
+                value={targetMonth}
+                onChange={(e) => {
+                  setTargetMonth(e.target.value);
+                  setReminderFeedback(null);
+                }}
+                className="input-field w-auto flex-1 min-w-[170px] py-1.5 text-xs bg-white"
+              >
+                {reminderMonthOptions.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                    {!allMonthsSorted.includes(m) ? ' (New — will create column)' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                disabled={!reminderPhone || isTargetSaving}
+                onClick={() => void handleSendReminder(1)}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-300 bg-amber-500 px-3 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isTargetSaving ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <MessageCircle className="h-3.5 w-3.5" />
+                )}
+                1st Reminder (WA)
+              </button>
+              <button
+                type="button"
+                disabled={!reminderPhone || isTargetSaving}
+                onClick={() => void handleSendReminder(2)}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-rose-300 bg-rose-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isTargetSaving ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <MessageCircle className="h-3.5 w-3.5" />
+                )}
+                2nd Reminder (WA)
+              </button>
+            </div>
+
+            {!reminderPhone && (
+              <p className="text-[11px] text-rose-700">
+                Add a phone number on this student to enable WhatsApp fee reminders.
+              </p>
+            )}
+            {reminderFeedback && (
+              <p className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-800">
+                <Check className="h-3.5 w-3.5 text-emerald-600" />
+                {reminderFeedback}
+              </p>
+            )}
+            <p className="text-[10px] text-slate-500 leading-relaxed">
+              Clicking opens WhatsApp with the pre-filled message and automatically updates{' '}
+              <strong>{targetMonth}</strong> to <code>Reminder sent</code> or{' '}
+              <code>2nd Reminder sent</code>.
+            </p>
           </section>
 
           {/* Payment History */}
