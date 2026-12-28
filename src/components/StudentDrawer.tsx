@@ -92,6 +92,8 @@ export function StudentDrawer({
         student.full_name,
         student.balance_classes,
         student.fee_plan,
+        undefined,
+        student.parent_name,
       )
     : null;
 

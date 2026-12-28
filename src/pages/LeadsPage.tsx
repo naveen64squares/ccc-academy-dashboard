@@ -397,7 +397,7 @@ export function LeadsPage() {
                             {/* One-click WhatsApp & Call */}
                             <div className="flex items-center gap-1.5">
                               <a
-                                href={buildLeadWhatsAppUrl(lead.phone, lead.student_name, lead.stage)}
+                                href={buildLeadWhatsAppUrl(lead.phone, lead.student_name, lead.stage, lead.parent_name)}
                                 target="_blank"
                                 rel="noreferrer"
                                 className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-emerald-600 px-2 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-emerald-700"
@@ -520,7 +520,7 @@ export function LeadsPage() {
                       <td className="px-5 py-3.5 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
                           <a
-                            href={buildLeadWhatsAppUrl(lead.phone, lead.student_name, lead.stage)}
+                            href={buildLeadWhatsAppUrl(lead.phone, lead.student_name, lead.stage, lead.parent_name)}
                             target="_blank"
                             rel="noreferrer"
                             className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"

@@ -239,6 +239,7 @@ export function ReportInvoiceModal({
     ? buildCompletionWhatsAppUrl({
         phone: whatsappNumber,
         studentName: student.full_name,
+        parentName: student.parent_name,
         coachName: coachDisplay,
         packageSize: Math.max(1, Number(packageSize) || 8),
         completedLogs: effectiveLogs,

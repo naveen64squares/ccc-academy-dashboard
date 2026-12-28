@@ -826,6 +826,8 @@ export function StudentsPage() {
                                   s.full_name,
                                   s.balance_classes,
                                   s.fee_plan,
+                                  undefined,
+                                  s.parent_name,
                                 )}
                                 target="_blank"
                                 rel="noreferrer"

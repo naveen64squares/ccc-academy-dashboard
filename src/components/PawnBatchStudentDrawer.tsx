@@ -271,6 +271,7 @@ export function PawnBatchStudentDrawer({
                   entry.value,
                   student.student_name,
                   student.batch_label,
+                  student.parent_name,
                 );
                 return (
                   <div

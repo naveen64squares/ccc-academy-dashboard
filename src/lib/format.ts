@@ -9,6 +9,7 @@ import type {
   StudentStatus,
   UserRole,
 } from '../types/database';
+import { getParentSalutation } from '../utils/whatsapp';
 
 export const CURRENCY_TO_INR: Record<CurrencyCode, number> = {
   INR: 1,
@@ -164,12 +165,14 @@ export function buildWhatsAppReminderUrl(
   _balanceClasses: number,
   feePlan?: string,
   invoiceNumber?: string,
+  parentName?: string | null,
 ): string {
   const digits = sanitizeWhatsAppPhone(phone);
+  const salutation = getParentSalutation(parentName);
   const cleanPlan = feePlan?.trim();
   const planPart = cleanPlan ? ` (${cleanPlan} plan)` : '';
   const invoicePart = invoiceNumber?.trim() ? ` (Invoice: ${invoiceNumber.trim()})` : '';
-  const message = `Namaste from Coimbatore Chess Centre! Just checking in regarding the renewal fee for ${studentName}${planPart}${invoicePart}. Could you please confirm if the payment has already been made? If already paid, kindly share the transaction screenshot here so we can update your account right away. If not, please let us know if you need the payment link so upcoming classes continue smoothly. Thank you!`;
+  const message = `Hi ${salutation}, Namaste from Coimbatore Chess Centre! Just checking in regarding the renewal fee for ${studentName}${planPart}${invoicePart}. Could you please confirm if the payment has already been made? If already paid, kindly share the transaction screenshot here so we can update your account right away. If not, please let us know if you need the payment link so upcoming classes continue smoothly. Thank you!`;
   return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
 }
 
@@ -220,9 +223,15 @@ export const LEAD_STAGES: LeadStage[] = [
   'lost',
 ];
 
-export function buildLeadWhatsAppUrl(phone: string, studentName: string, stage: LeadStage): string {
+export function buildLeadWhatsAppUrl(
+  phone: string,
+  studentName: string,
+  stage: LeadStage,
+  parentName?: string | null,
+): string {
   const digits = sanitizeWhatsAppPhone(phone);
-  const message = `Namaste from Coimbatore Chess Centre! Reaching out regarding ${studentName}'s chess coaching inquiry (${LEAD_STAGE_LABELS[stage]}). How may we assist you?`;
+  const salutation = getParentSalutation(parentName);
+  const message = `Hi ${salutation}, Namaste from Coimbatore Chess Centre! Reaching out regarding ${studentName}'s chess coaching inquiry (${LEAD_STAGE_LABELS[stage]}). How may we assist you?`;
   return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
 }
 

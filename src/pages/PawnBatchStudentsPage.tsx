@@ -967,7 +967,12 @@ export function PawnBatchStudentsPage() {
               </thead>
               <tbody className="divide-y divide-slate-200">
                 {filteredStudents.map((stu, idx) => {
-                  const waUrl = buildPawnWhatsAppUrl(stu.phone, stu.student_name, stu.batch_label);
+                  const waUrl = buildPawnWhatsAppUrl(
+                    stu.phone,
+                    stu.student_name,
+                    stu.batch_label,
+                    stu.parent_name,
+                  );
                   const rowPayments = paymentLookup.get(stu.id);
                   const altPhones = [stu.alt_phone_1, stu.alt_phone_2].filter(Boolean);
                   const latestText = rowPayments?.get(latestMonth)?.payment_text ?? '';

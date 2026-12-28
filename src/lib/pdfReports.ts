@@ -6,6 +6,7 @@ import {
   sanitizeWhatsAppPhone,
 } from './format';
 import type { AttendanceLog, Coach, CurrencyCode, Student } from '../types/database';
+import { getParentSalutation } from '../utils/whatsapp';
 
 export interface CompletionReportPdfParams {
   student: Student;
@@ -724,6 +725,7 @@ export async function downloadInvoicePdf({
 export function buildCompletionWhatsAppUrl(params: {
   phone: string;
   studentName: string;
+  parentName?: string | null;
   coachName: string;
   packageSize: number;
   completedLogs: AttendanceLog[];
@@ -752,7 +754,9 @@ export function buildCompletionWhatsAppUrl(params: {
       `*Total Due:* ${params.currency} ${params.amount.toLocaleString('en-IN')}\n`
     : `*Amount Due:* ${params.currency} ${params.amount.toLocaleString('en-IN')}\n`;
 
+  const salutation = getParentSalutation(params.parentName);
   const text =
+    `Hi ${salutation},\n\n` +
     `Hello from *Coimbatore Chess Centre*!\n\n` +
     `Here is the *Class Completion Report* for *${params.studentName}* (Coach: ${params.coachName}):\n` +
     `Package: *${params.packageSize} classes* (${params.completedLogs.length} completed)\n\n` +
