@@ -77,6 +77,36 @@ function readDemoStorage<T>(key: string, fallback: T): T {
   }
 }
 
+function getSupabaseErrorMessage(err: unknown, fallback: string): string {
+  if (!err) return fallback;
+  if (err instanceof Error && err.message) return err.message;
+  if (typeof err === 'object') {
+    const obj = err as {
+      message?: unknown;
+      details?: unknown;
+      hint?: unknown;
+      code?: unknown;
+    };
+    const parts: string[] = [];
+    if (typeof obj.message === 'string' && obj.message.trim()) {
+      parts.push(obj.message.trim());
+    }
+    if (typeof obj.details === 'string' && obj.details.trim()) {
+      parts.push(obj.details.trim());
+    }
+    if (typeof obj.hint === 'string' && obj.hint.trim()) {
+      parts.push(`Hint: ${obj.hint.trim()}`);
+    }
+    if (parts.length > 0) {
+      return typeof obj.code === 'string' && obj.code
+        ? `[${obj.code}] ${parts.join(' · ')}`
+        : parts.join(' · ');
+    }
+  }
+  if (typeof err === 'string' && err.trim()) return err.trim();
+  return fallback;
+}
+
 export function PawnBatchStudentsPage() {
   const { isDemoMode, user } = useAuth();
   const isLiveMode = !isDemoMode && isSupabaseConfigured && Boolean(supabase);
@@ -178,7 +208,7 @@ export function PawnBatchStudentsPage() {
       setStudents(allStudents);
       setPayments(allPayments);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to load Pawn Batch data.';
+      const msg = getSupabaseErrorMessage(err, 'Failed to load Pawn Batch data.');
       console.error('[PawnBatch] Load error:', err);
       setFetchError(msg);
       setStudents([]);
@@ -386,7 +416,7 @@ export function PawnBatchStudentsPage() {
       setShowStudentModal(false);
       setEditingStudent(null);
     } catch (err) {
-      setModalError(err instanceof Error ? err.message : 'Failed to save student.');
+      setModalError(getSupabaseErrorMessage(err, 'Failed to save student.'));
     } finally {
       setSavingStudent(false);
     }
@@ -537,7 +567,7 @@ export function PawnBatchStudentsPage() {
       setSavedCellKey(cellKey);
       setTimeout(() => setSavedCellKey((prev) => (prev === cellKey ? null : prev)), 1400);
     } catch (err) {
-      showError(err instanceof Error ? err.message : 'Failed to save payment cell.');
+      showError(getSupabaseErrorMessage(err, 'Failed to save payment cell.'));
     } finally {
       setSavingCellKey(null);
     }

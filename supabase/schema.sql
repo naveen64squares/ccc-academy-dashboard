@@ -962,6 +962,11 @@ create policy "invoices_student_select" on public.invoices
 alter table public.pawn_batch_students enable row level security;
 alter table public.pawn_batch_payments enable row level security;
 
+grant select, insert, update, delete on table public.pawn_batch_students to authenticated;
+grant select, insert, update, delete on table public.pawn_batch_payments to authenticated;
+grant all on table public.pawn_batch_students to service_role;
+grant all on table public.pawn_batch_payments to service_role;
+
 drop policy if exists "pawn_students_admin_all" on public.pawn_batch_students;
 create policy "pawn_students_admin_all" on public.pawn_batch_students
   for all using (public.is_master_admin()) with check (public.is_master_admin());
