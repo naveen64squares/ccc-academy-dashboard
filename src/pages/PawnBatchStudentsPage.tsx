@@ -23,6 +23,7 @@ import { PawnBatchStudentDrawer } from '../components/PawnBatchStudentDrawer';
 import { StatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import {
+  buildPawnReminderWhatsAppUrl,
   buildPawnWhatsAppUrl,
   classifyPawnPaymentStatus,
   getNextMonthLabel,
@@ -284,6 +285,7 @@ export function PawnBatchStudentsPage() {
 
   const latestMonth = allMonthsSorted[0] ?? 'December 2026';
   const nextMonthLabel = useMemo(() => getNextMonthLabel(latestMonth), [latestMonth]);
+  const defaultReminderStep: 1 | 2 = new Date().getDate() <= 6 ? 1 : 2;
 
   const ensureMonthColumn = (monthLabel: string) => {
     const normalized = parseMonthHeader(monthLabel)?.label ?? monthLabel.trim();
@@ -629,6 +631,22 @@ export function PawnBatchStudentsPage() {
     await savePaymentCell(studentId, monthLabel, nextValue);
   };
 
+  const handleInlineReminder = async (stu: PawnBatchStudent, step: 1 | 2) => {
+    const waReminderUrl = buildPawnReminderWhatsAppUrl(
+      stu.phone,
+      stu.student_name,
+      stu.parent_name,
+      latestMonth,
+      step,
+    );
+    if (!waReminderUrl) return;
+
+    window.open(waReminderUrl, '_blank', 'noopener,noreferrer');
+    const nextText = step === 1 ? 'Reminder sent' : '2nd Reminder sent';
+    await savePaymentCell(stu.id, latestMonth, nextText);
+    showSuccess(`Marked "${nextText}" for ${stu.student_name} (${latestMonth}).`);
+  };
+
   const handleAddMonth = (e: React.FormEvent) => {
     e.preventDefault();
     const raw = newMonthInput.trim();
@@ -952,6 +970,23 @@ export function PawnBatchStudentsPage() {
                   const waUrl = buildPawnWhatsAppUrl(stu.phone, stu.student_name, stu.batch_label);
                   const rowPayments = paymentLookup.get(stu.id);
                   const altPhones = [stu.alt_phone_1, stu.alt_phone_2].filter(Boolean);
+                  const latestText = rowPayments?.get(latestMonth)?.payment_text ?? '';
+                  const latestCategory = classifyPawnPaymentStatus(latestText);
+                  const showInlineReminder =
+                    stu.status === 'active' &&
+                    latestCategory !== 'paid' &&
+                    latestCategory !== 'break' &&
+                    Boolean(
+                      buildPawnReminderWhatsAppUrl(
+                        stu.phone,
+                        stu.student_name,
+                        stu.parent_name,
+                        latestMonth,
+                        defaultReminderStep,
+                      ),
+                    );
+                  const latestCellKey = `${stu.id}||${latestMonth}`;
+                  const isReminderSaving = savingCellKey === latestCellKey;
 
                   return (
                     <tr key={stu.id} className="group hover:bg-slate-50/70">
@@ -987,17 +1022,42 @@ export function PawnBatchStudentsPage() {
                       <td className="px-3 py-2 border-r border-slate-200 whitespace-nowrap">
                         <div className="flex items-center gap-1.5">
                           <span className="text-navy-900 font-medium">{stu.phone || '—'}</span>
-                          {waUrl && (
-                            <a
-                              href={waUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              title={`WhatsApp ${stu.student_name}`}
-                              className="inline-flex items-center gap-0.5 rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-emerald-700 transition-colors"
+                          {showInlineReminder ? (
+                            <button
+                              type="button"
+                              disabled={isReminderSaving}
+                              onClick={() => void handleInlineReminder(stu, defaultReminderStep)}
+                              title={
+                                defaultReminderStep === 1
+                                  ? `Send 1st Reminder for ${latestMonth} & mark "Reminder sent"`
+                                  : `Send 2nd Reminder (Last Date) for ${latestMonth} & mark "2nd Reminder sent"`
+                              }
+                              className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-bold text-white transition-colors disabled:opacity-50 ${
+                                defaultReminderStep === 1
+                                  ? 'bg-amber-500 hover:bg-amber-600'
+                                  : 'bg-rose-600 hover:bg-rose-700'
+                              }`}
                             >
-                              <MessageCircle className="h-2.5 w-2.5" />
-                              WA
-                            </a>
+                              {isReminderSaving ? (
+                                <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                              ) : (
+                                <MessageCircle className="h-2.5 w-2.5" />
+                              )}
+                              {defaultReminderStep === 1 ? '1st WA' : '2nd WA'}
+                            </button>
+                          ) : (
+                            waUrl && (
+                              <a
+                                href={waUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                title={`Regular WhatsApp chat with ${stu.student_name}`}
+                                className="inline-flex items-center gap-0.5 rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-emerald-700 transition-colors"
+                              >
+                                <MessageCircle className="h-2.5 w-2.5" />
+                                WA
+                              </a>
+                            )
                           )}
                         </div>
                         {altPhones.length > 0 && (
