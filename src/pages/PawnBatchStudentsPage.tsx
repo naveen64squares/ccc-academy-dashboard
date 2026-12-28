@@ -19,15 +19,19 @@ import {
 import { EmptyState } from '../components/EmptyState';
 import { ImportPawnCsvModal } from '../components/ImportPawnCsvModal';
 import { Modal } from '../components/Modal';
+import { PawnBatchStudentDrawer } from '../components/PawnBatchStudentDrawer';
 import { StatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import {
   buildPawnWhatsAppUrl,
+  classifyPawnPaymentStatus,
   getPawnCellTone,
   parseMonthHeader,
   parsePawnPaymentText,
+  PAWN_PAYMENT_STATUS_META,
   sortBatchLabels,
   sortMonthLabelsDesc,
+  type PawnPaymentStatusCategory,
 } from '../lib/pawnBatchCsvParser';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import type {
@@ -120,7 +124,9 @@ export function PawnBatchStudentsPage() {
   const [activeTab, setActiveTab] = useState<PawnBatchStatus>('active');
   const [search, setSearch] = useState('');
   const [batchFilter, setBatchFilter] = useState('all');
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState<'all' | PawnPaymentStatusCategory>('all');
   const [monthWindow, setMonthWindow] = useState<MonthWindow>('12');
+  const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
 
   const [showImport, setShowImport] = useState(false);
   const [showStudentModal, setShowStudentModal] = useState(false);
@@ -288,11 +294,31 @@ export function PawnBatchStudentsPage() {
     [students],
   );
 
+  const tabStudents = activeTab === 'active' ? activeStudentsAll : inactiveStudentsAll;
+
+  const paymentStatusCounts = useMemo(() => {
+    const counts: Record<PawnPaymentStatusCategory, number> = {
+      paid: 0,
+      unpaid: 0,
+      reminder: 0,
+      reminder_2nd: 0,
+      break: 0,
+    };
+    for (const s of tabStudents) {
+      const text = paymentLookup.get(s.id)?.get(latestMonth)?.payment_text;
+      counts[classifyPawnPaymentStatus(text)]++;
+    }
+    return counts;
+  }, [tabStudents, paymentLookup, latestMonth]);
+
   const filteredStudents = useMemo(() => {
-    const base = activeTab === 'active' ? activeStudentsAll : inactiveStudentsAll;
     const q = search.trim().toLowerCase();
-    return base.filter((s) => {
+    return tabStudents.filter((s) => {
       if (batchFilter !== 'all' && (s.batch_label ?? '').trim() !== batchFilter) return false;
+      if (paymentStatusFilter !== 'all') {
+        const latestText = paymentLookup.get(s.id)?.get(latestMonth)?.payment_text;
+        if (classifyPawnPaymentStatus(latestText) !== paymentStatusFilter) return false;
+      }
       if (!q) return true;
       return (
         s.student_name.toLowerCase().includes(q) ||
@@ -304,7 +330,12 @@ export function PawnBatchStudentsPage() {
         (s.alt_phone_2 ?? '').toLowerCase().includes(q)
       );
     });
-  }, [activeTab, activeStudentsAll, inactiveStudentsAll, search, batchFilter]);
+  }, [tabStudents, search, batchFilter, paymentStatusFilter, paymentLookup, latestMonth]);
+
+  const selectedStudent = useMemo(
+    () => (selectedStudentId ? students.find((s) => s.id === selectedStudentId) ?? null : null),
+    [students, selectedStudentId],
+  );
 
   const kpis = useMemo(() => {
     let collected = 0;
@@ -467,13 +498,10 @@ export function PawnBatchStudentsPage() {
     setCellDraft(existing?.payment_text ?? '');
   };
 
-  const commitEditCell = async () => {
-    if (!editingCell) return;
-    const { studentId, monthLabel } = editingCell;
+  const savePaymentCell = async (studentId: string, monthLabel: string, rawText: string) => {
     const existing = paymentLookup.get(studentId)?.get(monthLabel);
-    const trimmed = cellDraft.trim();
+    const trimmed = rawText.trim();
     const cellKey = `${studentId}||${monthLabel}`;
-    setEditingCell(null);
 
     // No change
     if ((existing?.payment_text ?? '').trim() === trimmed) return;
@@ -571,6 +599,14 @@ export function PawnBatchStudentsPage() {
     } finally {
       setSavingCellKey(null);
     }
+  };
+
+  const commitEditCell = async () => {
+    if (!editingCell) return;
+    const { studentId, monthLabel } = editingCell;
+    const nextValue = cellDraft;
+    setEditingCell(null);
+    await savePaymentCell(studentId, monthLabel, nextValue);
   };
 
   const handleAddMonth = (e: React.FormEvent) => {
@@ -753,6 +789,25 @@ export function PawnBatchStudentsPage() {
           </select>
 
           <select
+            value={paymentStatusFilter}
+            onChange={(e) =>
+              setPaymentStatusFilter(e.target.value as 'all' | PawnPaymentStatusCategory)
+            }
+            className="input-field w-auto min-w-[205px] py-2 text-xs"
+            aria-label={`Filter by payment status for ${latestMonth}`}
+            title={`Filtering by ${latestMonth}`}
+          >
+            <option value="all">
+              All Statuses · {latestMonth} ({tabStudents.length})
+            </option>
+            {(Object.keys(PAWN_PAYMENT_STATUS_META) as PawnPaymentStatusCategory[]).map((key) => (
+              <option key={key} value={key}>
+                {PAWN_PAYMENT_STATUS_META[key].filterLabel} ({paymentStatusCounts[key]})
+              </option>
+            ))}
+          </select>
+
+          <select
             value={monthWindow}
             onChange={(e) => setMonthWindow(e.target.value as MonthWindow)}
             className="input-field w-auto min-w-[165px] py-2 text-xs"
@@ -762,6 +817,37 @@ export function PawnBatchStudentsPage() {
             <option value="12">Latest 12 Months</option>
             <option value="all">All Months ({allMonthsSorted.length})</option>
           </select>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+          <span>
+            Showing <strong className="text-navy-900">{filteredStudents.length}</strong> of{' '}
+            <strong className="text-navy-900">{tabStudents.length}</strong>{' '}
+            {activeTab === 'active' ? 'active' : 'inactive'} student
+            {tabStudents.length === 1 ? '' : 's'}
+            {paymentStatusFilter !== 'all' && (
+              <>
+                {' '}
+                · {latestMonth}:{' '}
+                <strong className="text-navy-900">
+                  {PAWN_PAYMENT_STATUS_META[paymentStatusFilter].filterLabel}
+                </strong>
+              </>
+            )}
+          </span>
+          {(search.trim() !== '' || batchFilter !== 'all' || paymentStatusFilter !== 'all') && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('');
+                setBatchFilter('all');
+                setPaymentStatusFilter('all');
+              }}
+              className="font-semibold text-gold-700 hover:underline"
+            >
+              Clear filters
+            </button>
+          )}
         </div>
       </div>
 
@@ -832,8 +918,15 @@ export function PawnBatchStudentsPage() {
                       <td className="sticky left-0 z-10 bg-white group-hover:bg-slate-50 px-2.5 py-2 border-r border-slate-200 text-center text-[11px] text-slate-400 font-medium">
                         {idx + 1}
                       </td>
-                      <td className="sticky left-11 z-10 bg-white group-hover:bg-slate-50 px-3 py-2 border-r border-slate-200 font-semibold text-navy-900 whitespace-nowrap">
-                        {stu.student_name}
+                      <td className="sticky left-11 z-10 bg-white group-hover:bg-slate-50 px-3 py-2 border-r border-slate-200 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedStudentId(stu.id)}
+                          title={`View details & payment history for ${stu.student_name}`}
+                          className="text-left font-semibold text-navy-900 transition-colors hover:text-gold-700 hover:underline"
+                        >
+                          {stu.student_name}
+                        </button>
                       </td>
                       <td className="px-3 py-2 border-r border-slate-200 text-slate-600 whitespace-nowrap">
                         {stu.parent_name || '—'}
@@ -981,9 +1074,10 @@ export function PawnBatchStudentsPage() {
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-4 py-2 text-[11px] text-slate-500">
             <span>
-              Showing <strong>{filteredStudents.length}</strong>{' '}
+              Showing <strong>{filteredStudents.length}</strong> of{' '}
+              <strong>{tabStudents.length}</strong>{' '}
               {activeTab === 'active' ? 'active' : 'inactive'} student
-              {filteredStudents.length === 1 ? '' : 's'} ·{' '}
+              {tabStudents.length === 1 ? '' : 's'} ·{' '}
               <strong>{visibleMonths.length}</strong> of {allMonthsSorted.length} months
             </span>
             <div className="flex flex-wrap items-center gap-3 text-[10px]">
@@ -1165,6 +1259,20 @@ export function PawnBatchStudentsPage() {
           </div>
         </form>
       </Modal>
+
+      {/* Student Details Slide-over Drawer */}
+      <PawnBatchStudentDrawer
+        student={selectedStudent}
+        paymentsByMonth={selectedStudent ? paymentLookup.get(selectedStudent.id) : undefined}
+        allMonthsSorted={allMonthsSorted}
+        savingCellKey={savingCellKey}
+        savedCellKey={savedCellKey}
+        togglingStatus={Boolean(selectedStudent && togglingId === selectedStudent.id)}
+        onClose={() => setSelectedStudentId(null)}
+        onEditStudent={(stu) => openEditModal(stu)}
+        onToggleStatus={(stu) => void handleToggleStatus(stu)}
+        onSavePayment={savePaymentCell}
+      />
 
       {/* Import Pawn CSV Modal */}
       <ImportPawnCsvModal

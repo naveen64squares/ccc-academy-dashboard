@@ -230,15 +230,71 @@ export function parsePawnPaymentText(raw: string | null | undefined): {
   };
 }
 
+export type PawnPaymentStatusCategory =
+  | 'paid'
+  | 'unpaid'
+  | 'reminder'
+  | 'reminder_2nd'
+  | 'break';
+
+export function classifyPawnPaymentStatus(
+  text: string | null | undefined,
+): PawnPaymentStatusCategory {
+  const raw = String(text ?? '').trim();
+  if (!raw) return 'unpaid';
+  const low = raw.toLowerCase();
+
+  if (
+    /\b(?:break|taking\s+break|not\s+picking|no\s+response|not\s+answering|did\s*n'?t\s+pick|paused|left|discontinued|stopped|inactive|drop(?:ped)?)\b/.test(
+      low,
+    )
+  ) {
+    return 'break';
+  }
+
+  if (/(?:2nd|second|3rd|third|final)\s*reminder/.test(low)) {
+    return 'reminder_2nd';
+  }
+
+  if (/reminder(?:\s+sent)?|\breminded\b/.test(low)) {
+    return 'reminder';
+  }
+
+  if (
+    raw.includes('?') ||
+    /\b(?:not\s+paid|unpaid|pending|overdue|due|yet\s+to\s+pay|follow\s*up|asked)\b/.test(low)
+  ) {
+    return 'unpaid';
+  }
+
+  const parsed = parsePawnPaymentText(raw);
+  if (parsed.amount !== null || /\bpaid\b/.test(low)) {
+    return 'paid';
+  }
+
+  return 'unpaid';
+}
+
+export const PAWN_PAYMENT_STATUS_META: Record<
+  PawnPaymentStatusCategory,
+  { label: string; filterLabel: string; tone: 'green' | 'amber' | 'red' | 'slate' | 'blue' }
+> = {
+  paid: { label: 'Paid', filterLabel: 'Paid', tone: 'green' },
+  unpaid: { label: 'Pending', filterLabel: 'Unpaid / Pending (paid? or blank)', tone: 'amber' },
+  reminder: { label: 'Reminder Sent', filterLabel: 'Reminder Sent', tone: 'blue' },
+  reminder_2nd: { label: '2nd Reminder Sent', filterLabel: '2nd Reminder Sent', tone: 'red' },
+  break: { label: 'Break / Not Picking', filterLabel: 'Break / Not Picking', tone: 'slate' },
+};
+
 export function getPawnCellTone(text: string | null | undefined): string {
   const raw = String(text ?? '').trim();
   if (!raw) return 'bg-white text-slate-400 hover:bg-slate-50';
   const low = raw.toLowerCase();
 
-  if (/\b(?:break|taking break|paused|left|discontinued|stopped|inactive)\b/.test(low)) {
+  if (/\b(?:break|taking break|not picking|paused|left|discontinued|stopped|inactive)\b/.test(low)) {
     return 'bg-slate-100 text-slate-600 hover:bg-slate-200/70';
   }
-  if (/(?:2nd|3rd|final)\s*reminder|\b(?:not paid|unpaid|overdue|pending fee)\b/.test(low)) {
+  if (/(?:2nd|second|3rd|third|final)\s*reminder|\b(?:not paid|unpaid|overdue|pending fee)\b/.test(low)) {
     return 'bg-rose-50 text-rose-800 hover:bg-rose-100/80 font-medium';
   }
   if (raw.includes('?') || /\b(?:reminder|follow\s*up|pending|due|asked)\b/.test(low)) {
