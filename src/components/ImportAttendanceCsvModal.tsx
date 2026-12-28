@@ -20,8 +20,27 @@ import {
   type DateOrderMode,
   type ParsedAttendanceCsvRow,
 } from '../lib/attendanceCsvParser';
-import { formatDate, formatTime12Hour } from '../lib/format';
+import { formatClassCount, formatDate, formatTime12Hour } from '../lib/format';
 import type { AttendanceLog } from '../types/database';
+
+type DeductionMode = 'auto' | 'half' | 'full';
+
+function computeRowDeduction(
+  row: ParsedAttendanceCsvRow,
+  deductBalance: boolean,
+  mode: DeductionMode,
+): number {
+  if (!deductBalance) return 0;
+  if (mode === 'half') return 0.5;
+  if (mode === 'full') return 1;
+  if (row.durationMinutes !== null && row.durationMinutes > 0) {
+    return row.durationMinutes <= 30 ? 0.5 : 1;
+  }
+  if (/\b30\s*(?:min|mins|minute|minutes)\b/i.test(row.topic ?? '')) {
+    return 0.5;
+  }
+  return 1;
+}
 
 interface ImportAttendanceCsvModalProps {
   open: boolean;
@@ -39,6 +58,7 @@ export function ImportAttendanceCsvModal({
 
   const [selectedCoachId, setSelectedCoachId] = useState('');
   const [deductBalance, setDeductBalance] = useState(false);
+  const [deductionMode, setDeductionMode] = useState<DeductionMode>('auto');
   const [autoCreateStudents, setAutoCreateStudents] = useState(false);
   const [dateOrder, setDateOrder] = useState<DateOrderMode>('MDY');
   const [fileName, setFileName] = useState('');
@@ -61,6 +81,7 @@ export function ImportAttendanceCsvModal({
     if (!open) return;
     setSelectedCoachId(coaches.find((c) => c.active)?.id ?? coaches[0]?.id ?? '');
     setDeductBalance(false);
+    setDeductionMode('auto');
     setAutoCreateStudents(false);
     setDateOrder('MDY');
     setFileName('');
@@ -204,6 +225,28 @@ export function ImportAttendanceCsvModal({
     return { ready, readyNew, totalReady: ready + readyNew, duplicate, unmatched, badDate };
   }, [rowStatuses]);
 
+  const deductionSummary = useMemo(() => {
+    let total = 0;
+    let halfCount = 0;
+    let fullCount = 0;
+    if (!deductBalance) {
+      return { total: 0, halfCount: 0, fullCount: 0, breakdown: '' };
+    }
+    rows.forEach((row, idx) => {
+      const st = rowStatuses[idx];
+      if (st !== 'ready' && st !== 'ready_new') return;
+      const d = computeRowDeduction(row, true, deductionMode);
+      total += d;
+      if (d === 0.5) halfCount++;
+      else if (d === 1) fullCount++;
+    });
+    const roundedTotal = Math.round(total * 100) / 100;
+    const parts: string[] = [];
+    if (halfCount > 0) parts.push(`${halfCount} × 0.5`);
+    if (fullCount > 0) parts.push(`${fullCount} × 1`);
+    return { total: roundedTotal, halfCount, fullCount, breakdown: parts.join(' + ') };
+  }, [deductBalance, deductionMode, rows, rowStatuses]);
+
   const handleImport = async () => {
     setError(null);
     if (!selectedCoachId) {
@@ -265,7 +308,7 @@ export function ImportAttendanceCsvModal({
         session_date: row.parsedDate,
         session_time: row.parsedTime ?? null,
         status: 'present',
-        classes_deducted: deductBalance ? 1 : 0,
+        classes_deducted: computeRowDeduction(row, deductBalance, deductionMode),
         notes: formatImportedNotes(row.durationMinutes, row.topic),
       });
     });
@@ -343,27 +386,61 @@ export function ImportAttendanceCsvModal({
             </select>
           </div>
 
-          <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-3 pt-1">
-            <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-semibold text-navy-900 shadow-sm hover:bg-slate-50">
-              <Upload className="h-4 w-4 text-gold-600" />
-              <span>{fileName ? `Change CSV (${fileName})` : 'Choose .csv File'}</span>
-              <input
-                type="file"
-                accept=".csv,text/csv"
-                onChange={handleFileChange}
-                className="hidden"
-              />
-            </label>
+          <div className="sm:col-span-2 flex flex-col gap-2.5 pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-semibold text-navy-900 shadow-sm hover:bg-slate-50">
+                <Upload className="h-4 w-4 text-gold-600" />
+                <span>{fileName ? `Change CSV (${fileName})` : 'Choose .csv File'}</span>
+                <input
+                  type="file"
+                  accept=".csv,text/csv"
+                  onChange={handleFileChange}
+                  className="hidden"
+                />
+              </label>
 
-            <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-700">
-              <input
-                type="checkbox"
-                checked={deductBalance}
-                onChange={(e) => setDeductBalance(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 text-navy-900 focus:ring-gold-500"
-              />
-              <span>Deduct 1 class from student balance per imported class</span>
-            </label>
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={deductBalance}
+                  onChange={(e) => setDeductBalance(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-navy-900 focus:ring-gold-500"
+                />
+                <span>Deduct classes from student balance per imported class</span>
+              </label>
+            </div>
+
+            {deductBalance && (
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-[11px] text-amber-950">
+                <span className="font-semibold text-amber-900 mr-1">Deduction rule:</span>
+                {(
+                  [
+                    { value: 'auto', label: 'Auto by duration (30m → 0.5, 60m → 1)' },
+                    { value: 'half', label: '0.5 class' },
+                    { value: 'full', label: '1 class' },
+                  ] as const
+                ).map((opt) => (
+                  <label
+                    key={opt.value}
+                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 font-medium transition-colors ${
+                      deductionMode === opt.value
+                        ? 'border-navy-900 bg-navy-900 text-white'
+                        : 'border-amber-300 bg-white text-slate-700 hover:bg-amber-100/60'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="csv-deduction-mode"
+                      value={opt.value}
+                      checked={deductionMode === opt.value}
+                      onChange={() => setDeductionMode(opt.value)}
+                      className="sr-only"
+                    />
+                    <span>{opt.label}</span>
+                  </label>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
@@ -477,7 +554,12 @@ export function ImportAttendanceCsvModal({
                           {row.parsedTime ? formatTime12Hour(row.parsedTime) : row.rawTime || '—'}
                         </td>
                         <td className="px-3 py-2 whitespace-nowrap text-slate-600">
-                          {row.durationMinutes ? `${row.durationMinutes} min` : '—'}
+                          <div>{row.durationMinutes ? `${row.durationMinutes} min` : '—'}</div>
+                          {deductBalance && (st === 'ready' || st === 'ready_new') && (
+                            <div className="mt-0.5 text-[10px] font-semibold text-amber-700">
+                              −{formatClassCount(computeRowDeduction(row, true, deductionMode))} cls
+                            </div>
+                          )}
                         </td>
                         <td className="px-3 py-2 max-w-[160px] truncate text-slate-700" title={row.topic}>
                           {row.topic || '—'}
@@ -560,9 +642,11 @@ export function ImportAttendanceCsvModal({
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
           <p className="text-[11px] text-slate-500">
-            {deductBalance
-              ? 'Warning: 1 class will be deducted from each imported student’s balance.'
-              : 'Historical mode: 0 classes will be deducted from student balances.'}
+            {!deductBalance
+              ? 'Historical mode: 0 classes will be deducted from student balances.'
+              : counts.totalReady === 0
+                ? 'Deduction enabled: 0 classes will be deducted (no ready rows yet).'
+                : `${formatClassCount(deductionSummary.total)} ${deductionSummary.total <= 1 ? 'class' : 'classes'}${deductionSummary.breakdown ? ` (${deductionSummary.breakdown})` : ''} will be deducted from student balances.`}
           </p>
           <div className="flex items-center gap-2.5">
             <button
