@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Outlet } from 'react-router-dom';
+import { GeminiAgentWidget } from '../GeminiAgentWidget';
 import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
 
@@ -17,6 +18,7 @@ export function AppShell() {
           </div>
         </main>
       </div>
+      <GeminiAgentWidget />
     </div>
   );
 }

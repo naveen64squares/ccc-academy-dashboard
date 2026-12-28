@@ -17,6 +17,7 @@ import {
   Users,
 } from 'lucide-react';
 import { EmptyState } from '../components/EmptyState';
+import { PAWN_DATA_UPDATED_EVENT } from '../components/GeminiAgentWidget';
 import { ImportPawnCsvModal } from '../components/ImportPawnCsvModal';
 import { Modal } from '../components/Modal';
 import { PawnBatchStudentDrawer } from '../components/PawnBatchStudentDrawer';
@@ -232,6 +233,16 @@ export function PawnBatchStudentsPage() {
   useEffect(() => {
     if (!user) return;
     void loadData();
+  }, [user, loadData]);
+
+  // Auto-refresh when the Gemini AI Command Agent applies a confirmed update
+  useEffect(() => {
+    if (!user) return;
+    const handleRemoteUpdate = () => {
+      void loadData();
+    };
+    window.addEventListener(PAWN_DATA_UPDATED_EVENT, handleRemoteUpdate);
+    return () => window.removeEventListener(PAWN_DATA_UPDATED_EVENT, handleRemoteUpdate);
   }, [user, loadData]);
 
   useEffect(() => {
