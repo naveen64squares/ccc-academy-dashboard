@@ -9,7 +9,7 @@ import type {
   StudentStatus,
   UserRole,
 } from '../types/database';
-import { getParentSalutation } from '../utils/whatsapp';
+import { buildRenewalReminderMessage, getParentSalutation } from '../utils/whatsapp';
 
 export const CURRENCY_TO_INR: Record<CurrencyCode, number> = {
   INR: 1,
@@ -165,14 +165,10 @@ export function buildWhatsAppReminderUrl(
   _balanceClasses: number,
   feePlan?: string,
   invoiceNumber?: string,
-  parentName?: string | null,
+  _parentName?: string | null,
 ): string {
   const digits = sanitizeWhatsAppPhone(phone);
-  const salutation = getParentSalutation(parentName);
-  const cleanPlan = feePlan?.trim();
-  const planPart = cleanPlan ? ` (${cleanPlan} plan)` : '';
-  const invoicePart = invoiceNumber?.trim() ? ` (Invoice: ${invoiceNumber.trim()})` : '';
-  const message = `Hi ${salutation}, Namaste from Coimbatore Chess Centre! Just checking in regarding the renewal fee for ${studentName}${planPart}${invoicePart}. Could you please confirm if the payment has already been made? If already paid, kindly share the transaction screenshot here so we can update your account right away. If not, please let us know if you need the payment link so upcoming classes continue smoothly. Thank you!`;
+  const message = buildRenewalReminderMessage(studentName, feePlan, invoiceNumber);
   return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
 }
 

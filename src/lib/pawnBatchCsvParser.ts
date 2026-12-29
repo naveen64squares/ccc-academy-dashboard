@@ -1,5 +1,5 @@
 import type { PawnBatchStatus } from '../types/database';
-import { getParentSalutation } from '../utils/whatsapp';
+import { buildRenewalReminderMessage, getParentSalutation } from '../utils/whatsapp';
 
 export { getParentSalutation };
 
@@ -318,25 +318,15 @@ export function getNextMonthLabel(monthLabel: string): string {
 export function buildPawnReminderWhatsAppUrl(
   phone: string | null | undefined,
   studentName: string,
-  parentName: string | null | undefined,
+  _parentName: string | null | undefined,
   monthYear: string,
-  step: 1 | 2,
+  _step: 1 | 2,
 ): string | null {
   const digits = String(phone ?? '').replace(/\D/g, '');
   if (digits.length < 7) return null;
   const normalizedDigits = digits.length === 10 ? `91${digits}` : digits;
 
-  const salutation = getParentSalutation(parentName);
-  const parsedMonth = parseMonthHeader(monthYear);
-  const monthOnly = parsedMonth
-    ? FULL_MONTH_NAMES[parsedMonth.sortKey % 100]
-    : monthYear.split(/\s+/)[0] || monthYear;
-
-  const msg =
-    step === 1
-      ? `Hi ${salutation}, hope ${studentName} is enjoying the chess sessions and the classes are going well! This is a friendly reminder to kindly pay the fees for ${monthYear} on or before the 7th of ${monthOnly}. Thank you! – Coimbatore Chess Centre`
-      : `Hi ${salutation}, friendly reminder that today (7th ${monthOnly}) is the last date to make the fee payment for ${studentName} for ${monthYear}. Kindly complete the payment today and share the screenshot/details. Thank you! – Coimbatore Chess Centre`;
-
+  const msg = buildRenewalReminderMessage(studentName, monthYear);
   return `https://wa.me/${normalizedDigits}?text=${encodeURIComponent(msg)}`;
 }
 
@@ -367,14 +357,12 @@ export function buildPawnWhatsAppUrl(
   phone: string | null | undefined,
   studentName: string,
   batchLabel?: string | null,
-  parentName?: string | null,
+  _parentName?: string | null,
 ): string | null {
   const digits = String(phone ?? '').replace(/\D/g, '');
   if (digits.length < 7) return null;
   const normalizedDigits = digits.length === 10 ? `91${digits}` : digits;
-  const salutation = getParentSalutation(parentName);
-  const batchPart = batchLabel?.trim() ? ` (${batchLabel.trim()})` : '';
-  const msg = `Hi ${salutation}, checking in from Coimbatore Chess Centre regarding ${studentName}${batchPart}. Please let us know if you need any assistance with your monthly fee payment. Thank you!`;
+  const msg = buildRenewalReminderMessage(studentName, batchLabel);
   return `https://wa.me/${normalizedDigits}?text=${encodeURIComponent(msg)}`;
 }
 

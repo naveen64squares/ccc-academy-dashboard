@@ -764,7 +764,7 @@ export function buildCompletionWhatsAppUrl(params: {
     `*Renewal Invoice:* ${params.invoiceNumber}\n` +
     feeLines +
     `*Due Date:* ${formatDate(params.dueDate)}\n\n` +
-    `Please find the detailed Class Completion Report and Invoice PDFs attached. Let us know once the payment is completed so we can schedule the next batch smoothly.\n\n` +
+    `Please find the detailed Class Completion Report and Invoice PDFs attached. If the payment has already been made, kindly share the transaction screenshot here so we can update your account right away. If not, we kindly request you to make the payment directly to our account by today or tomorrow so upcoming classes continue smoothly.\n\n` +
     `Thank you!\nCoimbatore Chess Centre · coimbatorechesscentre.com`;
 
   return `https://wa.me/${fullDigits}?text=${encodeURIComponent(text)}`;

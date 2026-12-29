@@ -725,7 +725,9 @@ Rules:
 - If search_pawn_student returns multiple matching students, DO NOT guess — ask the Master Admin to clarify which student (mentioning batch_label and phone).
 - When the admin says "paid 1500 today", format payment_text as "1500(${today.ddmmyyyy})" (always DD.MM.YYYY in parentheses).
 - Keep replies concise, clear, and polite. Never invent student names, amounts, or IDs.
-- For unpaid student lists, present a clean bulleted list with Student Name, Batch, Cutoff, Phone, and current cell status.`;
+- For unpaid student lists, present a clean bulleted list with Student Name, Batch, Cutoff, Phone, and current cell status.
+- If asked to draft any WhatsApp payment reminder message, ALWAYS use this exact wording (replacing {student_name} and {plan_name} dynamically, always addressing "Sir/Mam", never using parent names, and never mentioning sending a payment link):
+  "Hi Sir/Mam, Namaste from Coimbatore Chess Centre! Just checking in regarding the renewal fee for {student_name} ({plan_name}). Could you please confirm if the payment has already been made? If already paid, kindly share the transaction screenshot here so we can update your account right away. If not, we kindly request you to make the payment directly to our account by today or tomorrow so upcoming classes continue smoothly. Thank you!"`;
 
     const contents: GeminiContent[] = [];
     if (Array.isArray(body.history)) {
