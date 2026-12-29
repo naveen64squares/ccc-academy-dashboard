@@ -90,15 +90,15 @@ begin
 end;
 $$;
 
--- Hardened RBAC helper functions (SECURITY DEFINER + fixed search_path = public)
+-- Hardened RBAC helper functions (SECURITY DEFINER + fixed search_path = '')
 create or replace function public.current_user_role()
 returns public.user_role
 language sql
 stable
 security definer
-set search_path = public
+set search_path = ''
 as $$
-  select role from public.profiles where id = auth.uid();
+  select p.role from public.profiles p where p.id = auth.uid();
 $$;
 
 create or replace function public.is_master_admin()
@@ -106,7 +106,7 @@ returns boolean
 language sql
 stable
 security definer
-set search_path = public
+set search_path = ''
 as $$
   select exists (
     select 1
@@ -128,7 +128,7 @@ returns uuid
 language sql
 stable
 security definer
-set search_path = public
+set search_path = ''
 as $$
   select c.id
   from public.coaches c
@@ -144,7 +144,7 @@ returns uuid
 language sql
 stable
 security definer
-set search_path = public
+set search_path = ''
 as $$
   select s.id
   from public.students s
@@ -155,11 +155,90 @@ as $$
   limit 1;
 $$;
 
--- Only grant EXECUTE to `authenticated` on the 4 RBAC helper functions used inside RLS
+-- Cycle-breaking cross-table lookup helpers (prevents infinite RLS recursion)
+create or replace function public.is_coach_of_batch(p_batch_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1
+    from public.batches b
+    where b.id = p_batch_id
+      and b.coach_id = public.current_coach_id()
+  );
+$$;
+
+create or replace function public.is_coach_of_student(p_student_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1
+    from public.students s
+    where s.id = p_student_id
+      and (
+        s.assigned_coach_id = public.current_coach_id()
+        or (s.primary_batch_id is not null and public.is_coach_of_batch(s.primary_batch_id))
+        or exists (
+          select 1
+          from public.batch_enrollments be
+          join public.batches b on b.id = be.batch_id
+          where be.student_id = s.id
+            and b.coach_id = public.current_coach_id()
+        )
+      )
+  );
+$$;
+
+create or replace function public.is_student_in_batch(p_batch_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1
+    from public.batch_enrollments be
+    where be.batch_id = p_batch_id
+      and be.student_id = public.current_student_id()
+  )
+  or exists (
+    select 1
+    from public.students s
+    where s.id = public.current_student_id()
+      and s.primary_batch_id = p_batch_id
+  );
+$$;
+
+create or replace function public.student_assigned_coach_id(p_student_id uuid)
+returns uuid
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select s.assigned_coach_id
+  from public.students s
+  where s.id = p_student_id
+  limit 1;
+$$;
+
+-- Only grant EXECUTE to `authenticated` on RBAC helper functions used inside RLS
 grant execute on function public.current_user_role() to authenticated, service_role;
 grant execute on function public.is_master_admin() to authenticated, service_role;
 grant execute on function public.current_coach_id() to authenticated, service_role;
 grant execute on function public.current_student_id() to authenticated, service_role;
+grant execute on function public.is_coach_of_batch(uuid) to authenticated, service_role;
+grant execute on function public.is_coach_of_student(uuid) to authenticated, service_role;
+grant execute on function public.is_student_in_batch(uuid) to authenticated, service_role;
+grant execute on function public.student_assigned_coach_id(uuid) to authenticated, service_role;
 
 -- Revoke EXECUTE from public, anon, and authenticated on ALL trigger / balance SECURITY DEFINER functions
 do $$
@@ -256,9 +335,7 @@ create policy "coaches_self_select" on public.coaches
 
 create policy "coaches_student_read_assigned" on public.coaches
   for select to authenticated
-  using (
-    id = (select assigned_coach_id from public.students where id = public.current_student_id())
-  );
+  using (id = public.student_assigned_coach_id(public.current_student_id()));
 
 -- 5.3 FEE PLANS (admin write; authenticated read active plans)
 create policy "fee_plans_admin_all" on public.fee_plans
@@ -282,13 +359,7 @@ create policy "batches_coach_select" on public.batches
 
 create policy "batches_student_select" on public.batches
   for select to authenticated
-  using (
-    exists (
-      select 1 from public.batch_enrollments be
-      where be.batch_id = batches.id and be.student_id = public.current_student_id()
-    )
-    or id = (select primary_batch_id from public.students where id = public.current_student_id())
-  );
+  using (public.is_student_in_batch(id));
 
 -- 5.5 STUDENTS (coaches see/update ONLY assigned students; financial fields protected by trigger)
 create policy "students_admin_all" on public.students
@@ -298,35 +369,17 @@ create policy "students_admin_all" on public.students
 
 create policy "students_coach_select_assigned" on public.students
   for select to authenticated
-  using (
-    assigned_coach_id = public.current_coach_id()
-    or exists (
-      select 1 from public.batches b
-      where b.id = students.primary_batch_id and b.coach_id = public.current_coach_id()
-    )
-    or exists (
-      select 1
-      from public.batch_enrollments be
-      join public.batches b on b.id = be.batch_id
-      where be.student_id = students.id and b.coach_id = public.current_coach_id()
-    )
-  );
+  using (public.is_coach_of_student(id));
 
 create policy "students_coach_update_assigned" on public.students
   for update to authenticated
   using (
     assigned_coach_id = public.current_coach_id()
-    or exists (
-      select 1 from public.batches b
-      where b.id = students.primary_batch_id and b.coach_id = public.current_coach_id()
-    )
+    or (primary_batch_id is not null and public.is_coach_of_batch(primary_batch_id))
   )
   with check (
     assigned_coach_id = public.current_coach_id()
-    or exists (
-      select 1 from public.batches b
-      where b.id = students.primary_batch_id and b.coach_id = public.current_coach_id()
-    )
+    or (primary_batch_id is not null and public.is_coach_of_batch(primary_batch_id))
   );
 
 create policy "students_self_select" on public.students
@@ -341,12 +394,7 @@ create policy "enrollments_admin_all" on public.batch_enrollments
 
 create policy "enrollments_coach_select" on public.batch_enrollments
   for select to authenticated
-  using (
-    exists (
-      select 1 from public.batches b
-      where b.id = batch_enrollments.batch_id and b.coach_id = public.current_coach_id()
-    )
-  );
+  using (public.is_coach_of_batch(batch_id));
 
 create policy "enrollments_student_select" on public.batch_enrollments
   for select to authenticated
@@ -362,10 +410,7 @@ create policy "attendance_coach_select" on public.attendance_logs
   for select to authenticated
   using (
     coach_id = public.current_coach_id()
-    or exists (
-      select 1 from public.students s
-      where s.id = attendance_logs.student_id and s.assigned_coach_id = public.current_coach_id()
-    )
+    or public.is_coach_of_student(student_id)
   );
 
 create policy "attendance_coach_insert" on public.attendance_logs
@@ -373,17 +418,7 @@ create policy "attendance_coach_insert" on public.attendance_logs
   with check (
     coach_id = public.current_coach_id()
     and session_date = current_date
-    and exists (
-      select 1 from public.students s
-      where s.id = attendance_logs.student_id
-        and (
-          s.assigned_coach_id = public.current_coach_id()
-          or exists (
-            select 1 from public.batches b
-            where b.id = s.primary_batch_id and b.coach_id = public.current_coach_id()
-          )
-        )
-    )
+    and public.is_coach_of_student(student_id)
   );
 
 create policy "attendance_coach_update" on public.attendance_logs
@@ -392,20 +427,14 @@ create policy "attendance_coach_update" on public.attendance_logs
     session_date = current_date
     and (
       coach_id = public.current_coach_id()
-      or exists (
-        select 1 from public.students s
-        where s.id = attendance_logs.student_id and s.assigned_coach_id = public.current_coach_id()
-      )
+      or public.is_coach_of_student(student_id)
     )
   )
   with check (
     session_date = current_date
     and (
       coach_id = public.current_coach_id()
-      or exists (
-        select 1 from public.students s
-        where s.id = attendance_logs.student_id and s.assigned_coach_id = public.current_coach_id()
-      )
+      or public.is_coach_of_student(student_id)
     )
   );
 
@@ -443,27 +472,18 @@ create policy "homework_coach_select" on public.homework_submissions
   for select to authenticated
   using (
     coach_id = public.current_coach_id()
-    or exists (
-      select 1 from public.students s
-      where s.id = homework_submissions.student_id and s.assigned_coach_id = public.current_coach_id()
-    )
+    or public.is_coach_of_student(student_id)
   );
 
 create policy "homework_coach_review" on public.homework_submissions
   for update to authenticated
   using (
     coach_id = public.current_coach_id()
-    or exists (
-      select 1 from public.students s
-      where s.id = homework_submissions.student_id and s.assigned_coach_id = public.current_coach_id()
-    )
+    or public.is_coach_of_student(student_id)
   )
   with check (
     coach_id = public.current_coach_id()
-    or exists (
-      select 1 from public.students s
-      where s.id = homework_submissions.student_id and s.assigned_coach_id = public.current_coach_id()
-    )
+    or public.is_coach_of_student(student_id)
   );
 
 create policy "homework_student_select" on public.homework_submissions
@@ -502,12 +522,7 @@ create policy "puzzle_attempts_admin_all" on public.puzzle_attempts
 
 create policy "puzzle_attempts_coach_select" on public.puzzle_attempts
   for select to authenticated
-  using (
-    exists (
-      select 1 from public.students s
-      where s.id = puzzle_attempts.student_id and s.assigned_coach_id = public.current_coach_id()
-    )
-  );
+  using (public.is_coach_of_student(student_id));
 
 create policy "puzzle_attempts_student_self" on public.puzzle_attempts
   for all to authenticated
@@ -524,17 +539,11 @@ create policy "homework_puzzles_coach_assigned" on public.homework_puzzles
   for all to authenticated
   using (
     coach_id = public.current_coach_id()
-    or exists (
-      select 1 from public.students s
-      where s.id = homework_puzzles.student_id and s.assigned_coach_id = public.current_coach_id()
-    )
+    or public.is_coach_of_student(student_id)
   )
   with check (
     coach_id = public.current_coach_id()
-    or exists (
-      select 1 from public.students s
-      where s.id = homework_puzzles.student_id and s.assigned_coach_id = public.current_coach_id()
-    )
+    or public.is_coach_of_student(student_id)
   );
 
 create policy "homework_puzzles_student_select" on public.homework_puzzles
