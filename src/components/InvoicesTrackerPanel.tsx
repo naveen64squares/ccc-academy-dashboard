@@ -5,6 +5,7 @@ import {
   Clock,
   Loader2,
   MessageCircle,
+  Pencil,
   Receipt,
   Send,
   Wallet,
@@ -14,8 +15,14 @@ import { Modal } from './Modal';
 import { StatCard } from './StatCard';
 import { StatusBadge } from './StatusBadge';
 import { useAcademyData } from '../context/AcademyDataContext';
-import { formatCurrency, formatDate, PAYMENT_MODE_LABELS } from '../lib/format';
-import type { InvoiceRecord, PaymentMode } from '../types/database';
+import {
+  CURRENCY_TO_INR,
+  formatCurrency,
+  formatDate,
+  PAYMENT_MODE_LABELS,
+  SUPPORTED_CURRENCIES,
+} from '../lib/format';
+import type { CurrencyCode, InvoiceRecord, PaymentMode } from '../types/database';
 
 type InvoiceTabFilter = 'all' | 'open' | 'paid' | 'overdue';
 
@@ -35,8 +42,14 @@ function isInvoiceOverdue(inv: InvoiceRecord, todayStr: string): boolean {
 }
 
 export function InvoicesTrackerPanel() {
-  const { invoices, invoicesError, refreshInvoices, markInvoicePaid, markInvoiceSent } =
-    useAcademyData();
+  const {
+    invoices,
+    invoicesError,
+    refreshInvoices,
+    markInvoicePaid,
+    markInvoiceSent,
+    updateInvoice,
+  } = useAcademyData();
 
   const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
   const [tab, setTab] = useState<InvoiceTabFilter>('all');
@@ -49,6 +62,99 @@ export function InvoicesTrackerPanel() {
   const [paidMode, setPaidMode] = useState<PaymentMode>('upi');
   const [paidRef, setPaidRef] = useState('');
   const [savingPaid, setSavingPaid] = useState(false);
+
+  // Edit Invoice modal state
+  const [editingInvoice, setEditingInvoice] = useState<InvoiceRecord | null>(null);
+  const [editCurrency, setEditCurrency] = useState<CurrencyCode>('INR');
+  const [editSubtotal, setEditSubtotal] = useState('');
+  const [editDiscountMode, setEditDiscountMode] = useState<'percent' | 'amount'>('percent');
+  const [editDiscountValue, setEditDiscountValue] = useState('0');
+  const [editTotalOverride, setEditTotalOverride] = useState<string | null>(null);
+  const [editIssuedDate, setEditIssuedDate] = useState('');
+  const [editDueDate, setEditDueDate] = useState('');
+  const [editNotes, setEditNotes] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+
+  const openEditInvoiceModal = (inv: InvoiceRecord) => {
+    setEditingInvoice(inv);
+    setEditCurrency(inv.currency);
+    const sub = Number(inv.subtotal ?? inv.total_amount) || 0;
+    const discPct = Number(inv.discount_percent ?? 0) || 0;
+    const storedTotal = Number(inv.total_amount ?? 0) || 0;
+    const expectedTotal = Math.round(Math.max(0, sub - (sub * discPct) / 100) * 100) / 100;
+    setEditSubtotal(String(sub));
+    setEditDiscountMode('percent');
+    setEditDiscountValue(String(discPct));
+    setEditTotalOverride(Math.abs(storedTotal - expectedTotal) > 0.01 ? String(storedTotal) : null);
+    setEditIssuedDate(inv.issued_date ?? todayStr);
+    setEditDueDate(inv.due_date ?? todayStr);
+    setEditNotes(inv.notes ?? '');
+    setEditError(null);
+  };
+
+  const editCalc = useMemo(() => {
+    const sub = Math.max(0, Number(editSubtotal) || 0);
+    const rawDisc = Math.max(0, Number(editDiscountValue) || 0);
+
+    let discountAmount = 0;
+    let discountPercent = 0;
+    if (editDiscountMode === 'percent') {
+      discountPercent = Math.min(100, rawDisc);
+      discountAmount = (sub * discountPercent) / 100;
+    } else {
+      discountAmount = Math.min(sub, rawDisc);
+      discountPercent = sub > 0 ? (discountAmount / sub) * 100 : 0;
+    }
+
+    const autoTotal = Math.max(0, sub - discountAmount);
+    const finalTotal =
+      editTotalOverride !== null && editTotalOverride.trim() !== ''
+        ? Math.max(0, Number(editTotalOverride) || 0)
+        : autoTotal;
+
+    const rate = CURRENCY_TO_INR[editCurrency] ?? 1;
+    const inrEquivalent = editCurrency === 'INR' ? finalTotal : finalTotal * rate;
+
+    return {
+      sub: Math.round(sub * 100) / 100,
+      discountPercent: Math.round(discountPercent * 100) / 100,
+      discountAmount: Math.round(discountAmount * 100) / 100,
+      autoTotal: Math.round(autoTotal * 100) / 100,
+      finalTotal: Math.round(finalTotal * 100) / 100,
+      inrEquivalent: Math.round(inrEquivalent * 100) / 100,
+    };
+  }, [editSubtotal, editDiscountMode, editDiscountValue, editTotalOverride, editCurrency]);
+
+  const handleSaveEditInvoice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingInvoice || savingEdit) return;
+    setSavingEdit(true);
+    setEditError(null);
+
+    const { error } = await updateInvoice(editingInvoice.id, {
+      currency: editCurrency,
+      subtotal: editCalc.sub,
+      discount_percent: editCalc.discountPercent,
+      discount_amount: editCalc.discountAmount,
+      total_amount: editCalc.finalTotal,
+      inr_equivalent: editCalc.inrEquivalent,
+      issued_date: editIssuedDate,
+      due_date: editDueDate,
+      notes: editNotes.trim() || null,
+    });
+    setSavingEdit(false);
+
+    if (error) {
+      setEditError(`Could not update invoice: ${error}`);
+      return;
+    }
+
+    const invNo = editingInvoice.invoice_number;
+    setEditingInvoice(null);
+    setToast(`Invoice ${invNo} updated.`);
+    setTimeout(() => setToast(null), 4000);
+  };
 
   const summary = useMemo(() => {
     let pendingDueInr = 0;
@@ -324,20 +430,31 @@ export function InvoicesTrackerPanel() {
                         )}
                       </td>
                       <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                        {isPaid ? (
-                          <span className="text-[11px] font-semibold text-emerald-700">
-                            Settled
-                          </span>
-                        ) : (
+                        <div className="inline-flex items-center justify-end gap-2">
                           <button
                             type="button"
-                            onClick={() => openMarkPaidModal(inv)}
-                            className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                            onClick={() => openEditInvoiceModal(inv)}
+                            title={`Edit ${inv.invoice_number}`}
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-navy-800 hover:bg-slate-100"
                           >
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                            Mark as Paid
+                            <Pencil className="h-3.5 w-3.5" />
+                            Edit
                           </button>
-                        )}
+                          {isPaid ? (
+                            <span className="text-[11px] font-semibold text-emerald-700">
+                              Settled
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => openMarkPaidModal(inv)}
+                              className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              Mark as Paid
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -347,6 +464,254 @@ export function InvoicesTrackerPanel() {
           </div>
         )}
       </div>
+
+      {/* Edit Invoice Modal */}
+      <Modal
+        open={Boolean(editingInvoice)}
+        onClose={() => {
+          if (!savingEdit) {
+            setEditingInvoice(null);
+            setEditError(null);
+          }
+        }}
+        title={editingInvoice ? `Edit Invoice — ${editingInvoice.invoice_number}` : 'Edit Invoice'}
+        subtitle={
+          editingInvoice
+            ? `${editingInvoice.student_name}${editingInvoice.student_code ? ` (${editingInvoice.student_code})` : ''} · ${editingInvoice.status === 'paid' ? 'Paid' : 'Due'}`
+            : undefined
+        }
+        size="lg"
+      >
+        {editingInvoice && (
+          <form onSubmit={(e) => void handleSaveEditInvoice(e)} className="space-y-4 text-xs">
+            {/* Live Recalculation Preview (matches table formatting) */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Live Preview
+                </p>
+                <p className="mt-0.5 text-sm font-bold text-navy-900">
+                  {editCalc.discountPercent > 0 ? (
+                    <>
+                      <span className="text-emerald-700">{editCalc.discountPercent}% off</span>
+                      {' · Sub '}
+                      {formatCurrency(editCalc.sub, editCurrency)}
+                      {' → Total '}
+                      {formatCurrency(editCalc.finalTotal, editCurrency)}
+                    </>
+                  ) : (
+                    <>Total Due: {formatCurrency(editCalc.finalTotal, editCurrency)}</>
+                  )}
+                </p>
+              </div>
+              {editCurrency !== 'INR' && (
+                <div className="text-right">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    INR Equivalent
+                  </p>
+                  <p className="mt-0.5 text-xs font-semibold text-slate-700">
+                    ≈ {formatCurrency(editCalc.inrEquivalent, 'INR')}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="edit-inv-currency" className="label-text">
+                  Currency *
+                </label>
+                <select
+                  id="edit-inv-currency"
+                  value={editCurrency}
+                  onChange={(e) => setEditCurrency(e.target.value as CurrencyCode)}
+                  className="input-field"
+                >
+                  {SUPPORTED_CURRENCIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="edit-inv-subtotal" className="label-text">
+                  Subtotal / Base Amount ({editCurrency}) *
+                </label>
+                <input
+                  id="edit-inv-subtotal"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  required
+                  value={editSubtotal}
+                  onChange={(e) => {
+                    setEditSubtotal(e.target.value);
+                    setEditTotalOverride(null);
+                  }}
+                  className="input-field"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label htmlFor="edit-inv-discount" className="text-xs font-semibold uppercase tracking-wide text-slate-600">
+                    Discount ({editDiscountMode === 'percent' ? '%' : editCurrency})
+                  </label>
+                  <div className="inline-flex rounded-md bg-slate-100 p-0.5 text-[10px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditDiscountMode('percent');
+                        setEditDiscountValue(String(editCalc.discountPercent));
+                        setEditTotalOverride(null);
+                      }}
+                      className={`rounded px-2 py-0.5 transition-colors ${
+                        editDiscountMode === 'percent'
+                          ? 'bg-white text-navy-900 shadow-sm'
+                          : 'text-slate-500 hover:text-navy-900'
+                      }`}
+                    >
+                      %
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditDiscountMode('amount');
+                        setEditDiscountValue(String(editCalc.discountAmount));
+                        setEditTotalOverride(null);
+                      }}
+                      className={`rounded px-2 py-0.5 transition-colors ${
+                        editDiscountMode === 'amount'
+                          ? 'bg-white text-navy-900 shadow-sm'
+                          : 'text-slate-500 hover:text-navy-900'
+                      }`}
+                    >
+                      {editCurrency}
+                    </button>
+                  </div>
+                </div>
+                <input
+                  id="edit-inv-discount"
+                  type="number"
+                  min="0"
+                  max={editDiscountMode === 'percent' ? 100 : undefined}
+                  step="0.01"
+                  value={editDiscountValue}
+                  onChange={(e) => {
+                    setEditDiscountValue(e.target.value);
+                    setEditTotalOverride(null);
+                  }}
+                  className="input-field"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label htmlFor="edit-inv-total" className="text-xs font-semibold uppercase tracking-wide text-slate-600">
+                    Total Amount Due ({editCurrency})
+                  </label>
+                  {editTotalOverride !== null && (
+                    <button
+                      type="button"
+                      onClick={() => setEditTotalOverride(null)}
+                      className="text-[10px] font-semibold text-gold-700 hover:underline"
+                    >
+                      Reset to auto
+                    </button>
+                  )}
+                </div>
+                <input
+                  id="edit-inv-total"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={editTotalOverride !== null ? editTotalOverride : String(editCalc.autoTotal)}
+                  onChange={(e) => setEditTotalOverride(e.target.value)}
+                  className="input-field font-semibold text-navy-900"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="edit-inv-issued" className="label-text">
+                  Issued Date *
+                </label>
+                <input
+                  id="edit-inv-issued"
+                  type="date"
+                  required
+                  value={editIssuedDate}
+                  onChange={(e) => setEditIssuedDate(e.target.value)}
+                  className="input-field"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="edit-inv-due" className="label-text">
+                  Due Date *
+                </label>
+                <input
+                  id="edit-inv-due"
+                  type="date"
+                  required
+                  value={editDueDate}
+                  onChange={(e) => setEditDueDate(e.target.value)}
+                  className="input-field"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="edit-inv-notes" className="label-text">
+                Notes / Description (Optional)
+              </label>
+              <textarea
+                id="edit-inv-notes"
+                rows={3}
+                value={editNotes}
+                onChange={(e) => setEditNotes(e.target.value)}
+                placeholder="Optional invoice notes or payment description…"
+                className="input-field"
+              />
+            </div>
+
+            {editError && (
+              <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                <span>{editError}</span>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2.5 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                disabled={savingEdit}
+                onClick={() => {
+                  setEditingInvoice(null);
+                  setEditError(null);
+                }}
+                className="btn-secondary"
+              >
+                Cancel
+              </button>
+              <button type="submit" disabled={savingEdit} className="btn-gold">
+                {savingEdit ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Saving…
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="h-4 w-4" />
+                    Save Changes
+                  </>
+                )}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
 
       {/* Mark Invoice as Paid Modal */}
       <Modal

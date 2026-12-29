@@ -139,6 +139,20 @@ interface AcademyDataContextValue {
     id: string,
     details: { paid_at: string; payment_mode: PaymentMode; transaction_ref?: string | null },
   ) => Promise<{ error: string | null }>;
+  updateInvoice: (
+    id: string,
+    patch: {
+      currency: InvoiceRecord['currency'];
+      subtotal: number;
+      discount_percent: number;
+      discount_amount: number;
+      total_amount: number;
+      inr_equivalent: number;
+      issued_date: string;
+      due_date: string;
+      notes: string | null;
+    },
+  ) => Promise<{ error: string | null }>;
   submitHomework: (hw: Omit<HomeworkSubmission, 'id' | 'submitted_at' | 'status'>) => void;
   reviewHomework: (id: string, status: HomeworkStatus, feedback: string) => void;
   addLead: (lead: Omit<Lead, 'id' | 'created_at'>) => void;
@@ -1648,6 +1662,55 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
     return { error: null };
   };
 
+  const updateInvoice = async (
+    id: string,
+    patch: {
+      currency: InvoiceRecord['currency'];
+      subtotal: number;
+      discount_percent: number;
+      discount_amount: number;
+      total_amount: number;
+      inr_equivalent: number;
+      issued_date: string;
+      due_date: string;
+      notes: string | null;
+    },
+  ): Promise<{ error: string | null }> => {
+    const cleanPatch = {
+      currency: patch.currency,
+      subtotal: Math.round(Math.max(0, Number(patch.subtotal) || 0) * 100) / 100,
+      discount_percent: Math.round(Math.max(0, Math.min(100, Number(patch.discount_percent) || 0)) * 100) / 100,
+      discount_amount: Math.round(Math.max(0, Number(patch.discount_amount) || 0) * 100) / 100,
+      total_amount: Math.round(Math.max(0, Number(patch.total_amount) || 0) * 100) / 100,
+      inr_equivalent: Math.round(Math.max(0, Number(patch.inr_equivalent) || 0) * 100) / 100,
+      issued_date: patch.issued_date,
+      due_date: patch.due_date,
+      notes: patch.notes?.trim() || null,
+      updated_at: new Date().toISOString(),
+    };
+
+    const client = supabase;
+    if (isLiveMode && client) {
+      const { error } = await client
+        .from('invoices')
+        .update(cleanPatch)
+        .eq('id', id)
+        .select('*')
+        .single();
+      if (error) {
+        console.error('[Supabase] Failed to update invoice:', error);
+        return { error: error.message };
+      }
+      await refreshInvoices();
+      return { error: null };
+    }
+
+    setInvoices((prev) =>
+      prev.map((i) => (i.id === id ? { ...i, ...cleanPatch } : i)),
+    );
+    return { error: null };
+  };
+
   const updateSettings = (partial: Partial<AcademySettings>) => {
     setSettings((prev) => ({ ...prev, ...partial }));
   };
@@ -1702,6 +1765,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         createInvoice,
         markInvoiceSent,
         markInvoicePaid,
+        updateInvoice,
         submitHomework,
         reviewHomework,
         addLead,
