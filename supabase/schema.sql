@@ -409,6 +409,7 @@ create index if not exists idx_pawn_payments_month on public.pawn_batch_payments
 create or replace function public.handle_updated_at()
 returns trigger
 language plpgsql
+set search_path = public
 as $$
 begin
   new.updated_at = now();
@@ -600,8 +601,17 @@ security definer
 set search_path = public
 as $$
   select exists (
-    select 1 from public.profiles
-    where id = auth.uid() and role = 'master_admin' and is_active = true
+    select 1
+    from public.profiles p
+    where p.id = auth.uid()
+      and p.role = 'master_admin'
+      and p.is_active is not false
+  )
+  or exists (
+    select 1
+    from auth.users u
+    where u.id = auth.uid()
+      and lower(u.email) in ('coimbatorechesscentre@gmail.com', 'naveen64squares@gmail.com')
   );
 $$;
 
@@ -909,8 +919,20 @@ create policy "puzzles_admin_coach_manage" on public.puzzles
 
 -- 8.12 PUZZLE ATTEMPTS
 drop policy if exists "puzzle_attempts_admin_coach_select" on public.puzzle_attempts;
-create policy "puzzle_attempts_admin_coach_select" on public.puzzle_attempts
-  for select using (public.is_master_admin() or public.current_user_role() = 'coach');
+drop policy if exists "puzzle_attempts_admin_all" on public.puzzle_attempts;
+create policy "puzzle_attempts_admin_all" on public.puzzle_attempts
+  for all to authenticated
+  using (public.is_master_admin()) with check (public.is_master_admin());
+
+drop policy if exists "puzzle_attempts_coach_select" on public.puzzle_attempts;
+create policy "puzzle_attempts_coach_select" on public.puzzle_attempts
+  for select to authenticated
+  using (
+    exists (
+      select 1 from public.students s
+      where s.id = puzzle_attempts.student_id and s.assigned_coach_id = public.current_coach_id()
+    )
+  );
 
 drop policy if exists "puzzle_attempts_student_self" on public.puzzle_attempts;
 create policy "puzzle_attempts_student_self" on public.puzzle_attempts
@@ -1033,5 +1055,19 @@ create trigger trg_protect_student_financials
   before update on public.students
   for each row execute function public.protect_student_financial_fields();
 
--- 9. RELOAD POSTGREST SCHEMA CACHE
+-- 9. PRIVILEGE LOCKDOWN & RELOAD POSTGREST SCHEMA CACHE
+revoke all on all tables in schema public from anon;
+revoke all on all sequences in schema public from anon;
+revoke execute on all functions in schema public from public, anon;
+grant execute on function public.current_user_role() to authenticated, service_role;
+grant execute on function public.is_master_admin() to authenticated, service_role;
+grant execute on function public.current_coach_id() to authenticated, service_role;
+grant execute on function public.current_student_id() to authenticated, service_role;
+revoke execute on function public.handle_updated_at() from public, anon, authenticated;
+revoke execute on function public.handle_new_auth_user() from public, anon, authenticated;
+revoke execute on function public.deduct_class_balance_on_attendance() from public, anon, authenticated;
+revoke execute on function public.credit_class_balance_on_payment() from public, anon, authenticated;
+revoke execute on function public.protect_attendance_financial_fields() from public, anon, authenticated;
+revoke execute on function public.protect_student_financial_fields() from public, anon, authenticated;
+
 notify pgrst, 'reload schema';
