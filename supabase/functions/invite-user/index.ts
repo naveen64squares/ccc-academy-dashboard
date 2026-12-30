@@ -1,205 +1,2221 @@
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+1: Nf7# 
 
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
+2: Re8# 
 
-const MASTER_ADMIN_EMAILS = new Set([
-  'coimbatorechesscentre@gmail.com',
-  'naveen64squares@gmail.com',
-]);
+3: Bf7# 
 
-const REDIRECT_URL = 'https://portal.coimbatorechesscentre.com';
+4: Re8# 
 
-interface InviteRequestBody {
-  email?: string;
-  role?: string;
-  full_name?: string;
-  record_id?: string;
-}
+5: Qf6# 
 
-function jsonResponse(payload: Record<string, unknown>, status = 200) {
-  return new Response(JSON.stringify(payload), {
-    status,
-    headers: {
-      ...corsHeaders,
-      'Content-Type': 'application/json',
-    },
-  });
-}
+6: Qh7# 
 
-Deno.serve(async (req: Request) => {
-  // Handle CORS preflight requests
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
-  }
+7: Re7# 
 
-  if (req.method !== 'POST') {
-    return jsonResponse({ error: 'Method not allowed. Use POST.' }, 405);
-  }
+8: Qe7# 
 
-  try {
-    const supabaseUrl = Deno.env.get('SUPABASE_URL');
-    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+9: Bf7# 
 
-    if (!supabaseUrl || !serviceRoleKey) {
-      return jsonResponse(
-        { error: 'Server configuration error: missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY.' },
-        500,
-      );
-    }
+10: Bb5# 
 
-    // 1. Verify Authorization header and caller identity
-    const authHeader = req.headers.get('Authorization') ?? req.headers.get('authorization');
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return jsonResponse({ error: 'Unauthorized: missing bearer token.' }, 401);
-    }
+11: Rxe8# 
 
-    const token = authHeader.replace(/^Bearer\s+/i, '').trim();
-    if (!token) {
-      return jsonResponse({ error: 'Unauthorized: empty bearer token.' }, 401);
-    }
+12: Nxf7# 
 
-    const adminClient = createClient(supabaseUrl, serviceRoleKey, {
-      auth: {
-        autoRefreshToken: false,
-        persistSession: false,
-      },
-    });
+13: Qd5# 
 
-    const { data: userData, error: userError } = await adminClient.auth.getUser(token);
-    if (userError || !userData?.user) {
-      return jsonResponse(
-        { error: `Unauthorized: ${userError?.message ?? 'invalid session token'}.` },
-        401,
-      );
-    }
+14: Qb8# 
 
-    const caller = userData.user;
-    const callerEmail = (caller.email ?? '').trim().toLowerCase();
+15: b4# 
 
-    // 2. Verify caller is an authenticated Master Admin
-    const { data: callerProfile, error: profileError } = await adminClient
-      .from('profiles')
-      .select('role')
-      .eq('id', caller.id)
-      .maybeSingle();
+16: g5# 
 
-    if (profileError) {
-      return jsonResponse(
-        { error: `Failed to verify caller role: ${profileError.message}` },
-        500,
-      );
-    }
+17: Qe7# 
 
-    const isMasterAdmin =
-      callerProfile?.role === 'master_admin' ||
-      (!callerProfile && MASTER_ADMIN_EMAILS.has(callerEmail));
+18: Ne6# 
 
-    if (!isMasterAdmin) {
-      return jsonResponse(
-        { error: 'Forbidden: only Master Admins can invite users.' },
-        403,
-      );
-    }
+19: Rxh6# 
 
-    // 3. Parse and validate request payload
-    let body: InviteRequestBody;
-    try {
-      body = (await req.json()) as InviteRequestBody;
-    } catch {
-      return jsonResponse({ error: 'Invalid JSON request body.' }, 400);
-    }
+20: Rd4# 
 
-    const email = (body.email ?? '').trim().toLowerCase();
-    const role = (body.role ?? '').trim().toLowerCase();
-    const fullName = (body.full_name ?? '').trim();
-    const recordId = (body.record_id ?? '').trim();
+21: Nc2# 
 
-    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      return jsonResponse({ error: 'Please provide a valid email address.' }, 400);
-    }
+22: Ra3# 
 
-    if (role !== 'coach' && role !== 'student') {
-      return jsonResponse({ error: "Invalid role. Must be 'coach' or 'student'." }, 400);
-    }
+23: g4# 
 
-    if (!fullName) {
-      return jsonResponse({ error: 'full_name is required.' }, 400);
-    }
+24: Qxc7# 
 
-    if (!recordId) {
-      return jsonResponse({ error: 'record_id is required.' }, 400);
-    }
+25: Qf8# 
 
-    // 4. Send Supabase Auth invitation email using service role key
-    const { data: inviteData, error: inviteError } = await adminClient.auth.admin.inviteUserByEmail(
-      email,
-      {
-        data: {
-          role,
-          name: fullName,
-          full_name: fullName,
-        },
-        redirectTo: REDIRECT_URL,
-      },
-    );
+26: Re7# 
 
-    if (inviteError) {
-      return jsonResponse(
-        { error: `Failed to send invite email: ${inviteError.message}` },
-        400,
-      );
-    }
+27: Qe4# 
 
-    // 5. Update matching row's email (and link profile_id) in public.coaches or public.students
-    const targetTable = role === 'coach' ? 'coaches' : 'students';
-    const updatePayload: Record<string, unknown> = { email };
-    if (inviteData?.user?.id) {
-      updatePayload.profile_id = inviteData.user.id;
-    }
-    const { data: updatedRow, error: updateError } = await adminClient
-      .from(targetTable)
-      .update(updatePayload)
-      .eq('id', recordId)
-      .select('id, email, profile_id')
-      .maybeSingle();
+28: Qa4# 
 
-    if (updateError) {
-      return jsonResponse(
-        {
-          error: `Invite email was sent to ${email}, but updating ${targetTable}.email failed: ${updateError.message}`,
-          invite_sent: true,
-          user_id: inviteData?.user?.id ?? null,
-        },
-        400,
-      );
-    }
+29: Qg5# 
 
-    if (!updatedRow) {
-      return jsonResponse(
-        {
-          error: `Invite email was sent to ${email}, but no matching row was found in ${targetTable} for id ${recordId}.`,
-          invite_sent: true,
-          user_id: inviteData?.user?.id ?? null,
-        },
-        404,
-      );
-    }
+30: Bc4# 
 
-    return jsonResponse({
-      success: true,
-      message: `Invite sent to ${email}`,
-      email,
-      role,
-      table: targetTable,
-      record_id: recordId,
-      user_id: inviteData?.user?.id ?? null,
-    });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Unexpected server error.';
-    return jsonResponse({ error: message }, 500);
-  }
-});
+31: Ne7# 
+
+32: Rf6# 
+
+33: Bf6# 
+
+34: Qf3# 
+
+35: Qd8# 
+
+36: Qxb7# 
+
+37: Nde7# 
+
+38: Nf6# 
+
+39: Qg6# 
+
+40: Qg7# 
+
+41: Qh5# 
+
+42: Rh3# 
+
+43: Qxf6# 
+
+44: Qd5# 
+
+45: Nf6# 
+
+46: Qxg5# 
+
+47: Qd6# 
+
+48: Qe7# 
+
+49: Bxf7# 
+
+50: Be7# 
+
+51: Qf8# 
+
+52: Qe7# 
+
+53: Qe8# 
+
+54: Qf7# 
+
+55: g4# 
+
+56: Qg7# 
+
+57: Qd6# 
+
+58: Nd4# 
+
+59: Qb4# 
+
+60: Qe7# 
+
+61: ...Nf2# 
+
+62: ...Re1# 
+
+63: ...Nf3# 
+
+64: ...Nc5# 
+
+65: ...Qe3# 
+
+66: ...Ra4# 
+
+67: ...Nf2# 
+
+68: ...Qb4# 
+
+69: ...Rh1# 
+
+70: ...Bb4# 
+
+71: ...Rh3# 
+
+72: ...Rh6# 
+
+73: Qg5# 
+
+74: Qxg7# 
+
+75: Qf6# 
+
+76: Ng6# 
+
+77: Qe7# 
+
+78: Qe7# 
+
+79: Qg7# 
+
+80: Qf8# 
+
+81: Rxf8# 
+
+82: Qxh4# 
+
+83: Nc7# 
+
+84: Qxc7# 
+
+85: ...Qxf2# 
+
+86: ...Qg2# 
+
+87: ...Qf3# 
+
+88: ...Qh5# 
+
+89: ...Rd3# 
+
+90: ...Qf3# 
+
+91: ...Qd4# 
+
+92: ...Qxh2# 
+
+93: ...Qg3# 
+
+94: ...Rh1# 
+
+95: ...Rh1# 
+
+96: ...Rh2# 
+
+97: Qh7# 
+
+98: h4# 
+
+99: Bxc6# 
+
+100: Qf6# 
+
+101: Bxf7# 
+
+102: Qd7# 
+
+103: ...Qf1# 
+
+104: ...Rh2# 
+
+105: ...Rd5# 
+
+106: ...Qc4# 
+
+107: ...Qe3# 
+
+108: ...Qa3# 
+
+109: ...Qf3# 
+
+110: ...Rf4# 
+
+111: ...Qxd2# 
+
+112: ...Qc3# 
+
+113: ...Bc4# 
+
+114: ...Rh2# 
+
+115: Rh6# 
+
+116: Rh4# 
+
+117: Qf6# 
+
+118: Rh1# 
+
+119: Qd6# 
+
+120: Rxh6# 
+
+121: R1a6# 
+
+122: Qh7# 
+
+123: b6# 
+
+124: Qb8# 
+
+125: N5f6# 
+
+126: g4# 
+
+127: Qe8# 
+
+128: Qe7# 
+
+129: Rxh7# 
+
+130: g5# 
+
+131: Qd7# 
+
+132: Ne6# 
+
+133: ...Qc4# 
+
+134: ...Qf1# 
+
+135: ...Rxh2# 
+
+136: ...g5# 
+
+137: ...Qe2# 
+
+138: ...g5# 
+
+139: ...Rd4# 
+
+140: ...d1=N# 
+
+141: ...Rxh2# 
+
+142: ...R2e3# 
+
+143: ...Rd1# 
+
+144: ...b5# 
+
+145: Re8# 
+
+146: exf5# 
+
+147: Qh8# 
+
+148: Qxh7# 
+
+149: Rxh6# 
+
+150: Qd5# 
+
+151: Qg5# 
+
+152: Qh7# 
+
+153: Rd8# 
+
+154: Bg6# 
+
+155: Ra5# 
+
+156: Qa4# 
+
+157: ...Qxf1# 
+
+158: ...Qc3# 
+
+159: ...Rc3# 
+
+160: ...Rxh3# 
+
+161: ...Qb2# 
+
+162: ...Rh3# 
+
+163: ...Qb4# 
+
+164: ...Rf1# 
+
+165: ...Re2# 
+
+166: ...Rc6# 
+
+167: ...Bg2# 
+
+168: ...Qh2# 
+
+169: Ra7# 
+
+170: b5# 
+
+171: Rh7# 
+
+172: Rf8# 
+
+173: Bxb7# 
+
+174: Rxa6# 
+
+175: Rc8# 
+
+176: Qe6# 
+
+177: Rh3# 
+
+178: Qf5# 
+
+179: Qd6# 
+
+180: Nxg7# 
+
+181: Qg7# 
+
+182: Qxc8# 
+
+183: Qd7# 
+
+184: Qb6# 
+
+185: Qe5# 
+
+186: Nf5# 
+
+187: ...Rf1# 
+
+188: ...Qxd2# 
+
+189: ...Bc2# 
+
+190: ...Bf5# 
+
+191: ...Qc3# 
+
+192: ...Ra1# 
+
+193: ...Qd5# 
+
+194: ...Bf2# 
+
+195: ...Ng5# 
+
+196: ...Qe3# 
+
+197: ...Qe2# 
+
+198: ...Qf3# 
+
+199: Qe6# 
+
+200: Rxh6# 
+
+201: h6# 
+
+202: Qg7# 
+
+203: Qxb4# 
+
+204: Qf7# 
+
+205: Rxh7# 
+
+206: Qe5# 
+
+207: Qe4# 
+
+208: Rd2# 
+
+209: Rg8# 
+
+210: Bd8# 
+
+211: Nxa7# 
+
+212: Qe7# 
+
+213: Rd7# 
+
+214: Qf7# 
+
+215: Re8# 
+
+216: Qg5# 
+
+217: ...Qa5# 
+
+218: ...Re2# 
+
+219: ...g5# 
+
+220: ...Rxg8# 
+
+221: ...Qd2# 
+
+222: ...Rxh2# 
+
+223: ...Bd6# 
+
+224: ...Qg4# 
+
+225: ...Ng4# 
+
+226: ...Qxg2# 
+
+227: ...Ng3# 
+
+228: ...Nh3# 
+
+229: Qxc7# 
+
+230: Qg6# 
+
+231: Qh4# 
+
+232: Bxf7# 
+
+233: Nfe7# 
+
+234: Bf6# 
+
+235: Re6# 
+
+236: Re5# 
+
+237: Qxe6# 
+
+238: Qd4# 
+
+239: Rg8# 
+
+240: Qxg6# 
+
+241: ...Nh3# 
+
+242: ...Qe3# 
+
+243: ...Qb4# 
+
+244: ...Na3# 
+
+245: ...Qe2# 
+
+246: ...Ne2# 
+
+247: ...Rh3# 
+
+248: ...Rh1# 
+
+249: ...Rh3# 
+
+250: ...Rh1# 
+
+251: ...Qf1# 
+
+252: ...Qxh2# 
+
+253: ...Rh2# 
+
+254: ...R8f3# 
+
+255: ...Qf1# 
+
+256: ...Qh3# 
+
+257: ...Qg2# 
+
+258: ...Qf3# 
+
+259: ...Ba2# 
+
+260: ...Qa6# 
+
+261: ...d4# 
+
+262: ...Qf1# 
+
+263: ...Rh4# 
+
+264: ...Qe2# 
+
+265: Qg6# 
+
+266: Rh5# 
+
+267: Bxg7# 
+
+268: Rd8# 
+
+269: Qxb5# 
+
+270: Qg7# 
+
+271: Rxh7# 
+
+272: Qd6# 
+
+273: Rf7# 
+
+274: Qh3# 
+
+275: Qh5# 
+
+276: Rd8# 
+
+277: (Empty puzzle) 
+
+278: ...Qd4# 
+
+279: ...Qh2# 
+
+280: ...Re3# 
+
+281: ...Nh3# 
+
+282: ...Rh1# 
+
+283: ...Qd5# 
+
+284: ...Rf1# 
+
+285: ...Qd4# 
+
+286: ...c2# 
+
+287: ...Nf2# 
+
+288: ...Qxg2# 
+
+289: Ne7# 
+
+290: Qd5# 
+
+291: f8=N# 
+
+292: g3# 
+
+293: Qd8# 
+
+294: Rh2# 
+
+295: Nb4# 
+
+296: Bf3# 
+
+297: Qc3# 
+
+298: Qd5# 
+
+299: Ndf3# 
+
+300: Rh1# 
+
+301: Qxg8# 
+
+302: Rd8# 
+
+303: Qd6# 
+
+304: Bxc7# 
+
+305: Qe5# 
+
+306: Rd5# 
+
+307: ...Rh1# 
+
+308: ...Bxf2# 
+
+309: ...Qe4# 
+
+310: ...c2# 
+
+311: ...Qe2# 
+
+312: ...Rd2# 
+
+313: ...Qe2# 
+
+314: ...Rh2# 
+
+315: ...Ra1# 
+
+316: ...Rh3# 
+
+317: ...Qxf2# 
+
+318: ...Ne3# 
+
+319: Qd5# 
+
+320: f8=N# 
+
+321: Qg5# 
+
+322: Qh7# 
+
+323: Qg5# 
+
+324: Rh7# 
+
+325: Qxe7# 
+
+326: Rg7# 
+
+327: Qxg7# 
+
+328: Ra7# 
+
+329: R6f6# 
+
+330: Ra8# 
+
+331: Qf8# 
+
+332: Rxh7# 
+
+333: Qf8# 
+
+334: Nb6# 
+
+335: Nc7# 
+
+336: Rd5# 
+
+337: Qxh6# 
+
+338: Nf5# 
+
+339: Qh6# 
+
+340: Qxg7# 
+
+341: Qg7# 
+
+342: Bxc7# 
+
+343: Qf8# 
+
+344: Bxf7# 
+
+345: Rh4# 
+
+346: Qf7# 
+
+347: g5# 
+
+348: Qxh6# 
+
+349: ...Qc3# 
+
+350: ...Rf1# 
+
+351: ...Rd3# 
+
+352: ...Nc3# 
+
+353: ...Qg2# 
+
+354: ...Rf4# 
+
+355: ...Qe3# 
+
+356: ...Qg2# 
+
+357: ...Qh4# 
+
+358: ...g5# 
+
+359: ...Qf3# 
+
+360: ...Qxh2# 
+
+361: Rf3# 
+
+362: g8=Q# 
+
+363: Qxg7# 
+
+364: Qd8# 
+
+365: Rxh7# 
+
+366: Qf8# 
+
+367: Qd6# 
+
+368: Re7# 
+
+369: Rxh8# 
+
+370: Qf7# 
+
+371: Qd5# 
+
+372: Qxg6# 
+
+373: Qf8# 
+
+374: Rxh5# 
+
+375: Rh8# 
+
+376: Qg7# 
+
+377: Qh5# 
+
+378: Bc7# 
+
+379: ...Nf2# 
+
+380: ...Ra4# 
+
+381: ...Ra3# 
+
+382: ...g6# 
+
+383: ...Nc2# 
+
+384: ...Rh3# 
+
+385: ...Qf4# 
+
+386: ...b5# 
+
+387: ...Qg1# 
+
+388: ...Rd1# 
+
+389: ...Qxf2# 
+
+390: ...Qf2# 
+
+391: Qd6# 
+
+392: Nd6# 
+
+393: Qg7# 
+
+394: Qxh7# 
+
+395: Qd7# 
+
+396: Qe5# 
+
+397: Rb8# 
+
+398: Qd8# 
+
+399: Qd8# 
+
+400: Nxe6# 
+
+401: Bb3# 
+
+402: R6g5# 
+
+403: ...Bg2# 
+
+404: ...Be5# 
+
+405: ...Rh1# 
+
+406: ...Qh4# 
+
+407: ...Qxg2# 
+
+408: ...Re3# 
+
+409: ...Rxh2# 
+
+410: ...Qxg2# 
+
+411: ...d2# 
+
+412: ...Qf1# 
+
+413: ...Rf1# 
+
+414: ...Ne3# 
+
+415: Rh7# 
+
+416: Qd8# 
+
+417: Qe7# 
+
+418: Rc4# 
+
+419: Rxg7# 
+
+420: Nh6# 
+
+421: Qh6# 
+
+422: Ng6# 
+
+423: Qxh6# 
+
+424: Qg8# 
+
+425: Qd3# 
+
+426: Qh4# 
+
+427: Qf7# 
+
+428: Nf7# 
+
+429: Qxg6# 
+
+430: Qd8# 
+
+431: Qxh6# 
+
+432: Qxh7# 
+
+433: ...Rxh3# 
+
+434: ...Nb3# 
+
+435: ...Qg2# 
+
+436: ...Nb2# 
+
+437: ...Nc7# 
+
+438: ...f2# 
+
+439: ...Rxc1# 
+
+440: ...Qf3# 
+
+441: ...Qf3# 
+
+442: ...Qh1# 
+
+443: ...Nh3# 
+
+444: ...Qxg1# 
+
+445: Qa5# 
+
+446: Rg8# 
+
+447: Rxh6# 
+
+448: Qg5# 
+
+449: Ra7# 
+
+450: g4# 
+
+451: Rf4# 
+
+452: Qf5# 
+
+453: Rg5# 
+
+454: Re7# 
+
+455: Rd8# 
+
+456: Qf7# 
+
+457: Rxh6# 
+
+458: Qh7# 
+
+459: g4# 
+
+460: Qxh6# 
+
+461: Rc8# 
+
+462: Qe7# 
+
+463: Qg4# 
+
+464: Qxg7# 
+
+465: Rxh7# 
+
+466: g4# 
+
+467: Qd6# 
+
+468: Qh7# 
+
+469: Rh8# 
+
+470: Qg7# 
+
+471: a3# 
+
+472: g4# 
+
+473: Nxg6# 
+
+474: Rd7# 
+
+475: ...Qf4# 
+
+476: ...Nh3# 
+
+477: ...Rh5# 
+
+478: ...Rf4# 
+
+479: ...Qf3# 
+
+480: ...Re4# 
+
+481: ...Rh1# 
+
+482: ...Rh3# 
+
+483: ...Rd2# 
+
+484: ...Nxg3# 
+
+485: ...Rh3# 
+
+486: ...Qxh2# 
+
+487: Qf6# 
+
+488: Qg6# 
+
+489: Re8# 
+
+490: Rxf8# 
+
+491: Qxg7# 
+
+492: Rh7# 
+
+493: Rxh5# 
+
+494: Qxg6# 
+
+495: Qh7# 
+
+496: Re7# 
+
+497: Re8# 
+
+498: Nf4# 
+
+499: b5# 
+
+500: Qh8# 
+
+501: R1b6# 
+
+502: Rd5# 
+
+503: Rd8# 
+
+504: Qb7# 
+
+505: ...Be5# 
+
+506: ...Rd4# 
+
+507: ...Rd1# 
+
+508: ...h5# 
+
+509: ...Ne3# 
+
+510: ...Rh6# 
+
+511: ...Qg2# 
+
+512: ...Rd1# 
+
+513: ...Qe2# 
+
+514: ...Nb3# 
+
+515: ...Qd1# 
+
+516: ...Rh6# 
+
+517: Qh4# 
+
+518: Re7# 
+
+519: Qe6# 
+
+520: Nh6# 
+
+521: Qxd8# 
+
+522: Bc5# 
+
+523: Rxh3# 
+
+524: Qe6# 
+
+525: Rxh3# 
+
+526: Qf5# 
+
+527: Qh8# 
+
+528: Qxf7# 
+
+529: Qg6# 
+
+530: Qa5# 
+
+531: Qxh7# 
+
+532: b4# 
+
+533: Qxh7# 
+
+534: b4# 
+
+535: ...Qd2# 
+
+536: ...Be2# 
+
+537: ...Qxd1# 
+
+538: ...Rh2# 
+
+539: ...Nc7# 
+
+540: ...Bd5# 
+
+541: ...Qf3# 
+
+542: ...Rh3# 
+
+543: ...Qh3# 
+
+544: ...Qf1# 
+
+545: ...Qg2# 
+
+546: ...Qa1# 
+
+547: Qxh6# 
+
+548: Qxh7# 
+
+549: f8=N# 
+
+550: Qf7# 
+
+551: Qxg7# 
+
+552: Qd7# 
+
+553: R1b8# 
+
+554: Qa5# 
+
+555: Bg7# 
+
+556: Qd5# 
+
+557: g4# 
+
+558: Bc6# 
+
+559: Qxg6# 
+
+560: Nd6# 
+
+561: Qf5# 
+
+562: Qf7# 
+
+563: Qd5# 
+
+564: Qd5# 
+
+565: ...Rh3# 
+
+566: ...Qf2# 
+
+567: ...Qd3# 
+
+568: ...Qxh2# 
+
+569: ...Qxh2# 
+
+570: ...Bxg2# 
+
+571: ...Qg2# 
+
+572: ...Nf4# 
+
+573: ...Qxh2# 
+
+574: ...Bb4# 
+
+575: ...Qh1# 
+
+576: ...Qh2# 
+
+577: Qe7# 
+
+578: Rxh6# 
+
+579: Qa6# 
+
+580: Qd5# 
+
+581: Qd7# 
+
+582: Rg6# 
+
+583: b6# 
+
+584: Bb6# 
+
+585: Qd8# 
+
+586: Qf5# 
+
+587: Qf7# 
+
+588: Qxf7# 
+
+589: Qc7# 
+
+590: Bxg7# 
+
+591: Qxd5# 
+
+592: Rh8# 
+
+593: Qc6# 
+
+594: Nf4# 
+
+595: ...g5# 
+
+596: ...Qb2# 
+
+597: ...Rh1# 
+
+598: ...Qf4# 
+
+599: ...Re1# 
+
+600: ...Qg4# 
+
+601: ...Qxg1# 
+
+602: ...Qf1# 
+
+603: ...Bd6# 
+
+604: ...Ng3# 
+
+605: ...Qd1# 
+
+606: ...Rf4# 
+
+607: Rc6# 
+
+608: Qf8# 
+
+609: Nh5# 
+
+610: Bf8# 
+
+611: Rxh7# 
+
+612: g4# 
+
+613: Qxc8# 
+
+614: Rh7# 
+
+615: Re8# 
+
+616: Qf7# 
+
+617: Qf7# 
+
+618: Rxh6# 
+
+619: Qxh6# 
+
+620: Qxh6# 
+
+621: Qxh6# 
+
+622: Qxg8# 
+
+623: Be4# 
+
+624: Rxh7# 
+
+625: Qh8# 
+
+626: Qe7# 
+
+627: Re7# 
+
+628: Nd6# 
+
+629: Qg7# 
+
+630: Rh5# 
+
+631: ...Bg2# 
+
+632: ...e4# 
+
+633: ...Rh2# 
+
+634: ...Qd4# 
+
+635: ...Nf1# 
+
+636: ...Rh1# 
+
+637: ...Nc6# 
+
+638: ...Rf1# 
+
+639: ...Qh1# 
+
+640: ...Qh4# 
+
+641: ...Rh2# 
+
+642: ...Rxh3# 
+
+643: Qa5# 
+
+644: Rd7# 
+
+645: Qh6# 
+
+646: e7# 
+
+647: Rxh6# 
+
+648: Qf7# 
+
+649: Rh8# 
+
+650: Qxh6# 
+
+651: Qxh7# 
+
+652: Qe5# 
+
+653: Nh6# 
+
+654: Qxg8# 
+
+655: Qxg7# 
+
+656: Rxh4# 
+
+657: Rh6# 
+
+658: Qf6# 
+
+659: Qxh7# 
+
+660: Qxg7# 
+
+661: ...Qg1# 
+
+662: ...Qd4# 
+
+663: ...Bf5# 
+
+664: ...Rf2# 
+
+665: ...Rf1# 
+
+666: ...g5# 
+
+667: ...Qh1# 
+
+668: ...Nf2# 
+
+669: ...g5# 
+
+670: ...Qf2# 
+
+671: ...Qe3# 
+
+672: ...Rd1# 
+
+673: ...Ne6# 
+
+674: ...Qf4# 
+
+675: ...Qf3# 
+
+676: ...Bd4# 
+
+677: ...Rxd1# 
+
+678: ...Rh2# 
+
+679: Rxg7# 
+
+680: b4# 
+
+681: Qh6# 
+
+682: g4# 
+
+683: Qxa8# 
+
+684: Nf5# 
+
+685: Nxd6# 
+
+686: Qxh7# 
+
+687: Qe7# 
+
+688: Qxc5# 
+
+689: Re7# 
+
+690: Rxh6# 
+
+691: ...Nf2# 
+
+692: ...g4# 
+
+693: ...Qf3# 
+
+694: ...Ra1# 
+
+695: ...Qf1# 
+
+696: ...Re3# 
+
+697: ...Ng2# 
+
+698: ...Qh3# 
+
+699: ...Nh4# 
+
+700: ...Rh5# 
+
+701: ...Rh2# 
+
+702: ...Qxh2# 
+
+703: Qg7# 
+
+704: g5# 
+
+705: Rg8# 
+
+706: Qxc7# 
+
+707: Rxh7# 
+
+708: b5# 
+
+709: Rd8# 
+
+710: Rxh6# 
+
+711: Rd8# 
+
+712: Ne3# 
+
+713: g4# 
+
+714: Re7# 
+
+715: ...Qxg2# 
+
+716: ...d2# 
+
+717: ...Re1# 
+
+718: ...Qxg2# 
+
+719: ...Rc1# 
+
+720: ...e1=Q# 
+
+721: ...Ne4# 
+
+722: ...Rh3# 
+
+723: ...Nd3# 
+
+724: ...Qf3# 
+
+725: ...Ng3# 
+
+726: ...g5# 
+
+727: ...Qg2# 
+
+728: ...Nc3# 
+
+729: ...Be6# 
+
+730: ...e2# 
+
+731: ...Rf1# 
+
+732: ...R1e2# 
+
+733: Qg5# 
+
+734: g4# 
+
+735: Qg6# 
+
+736: Qxf7# 
+
+737: Qxg7# 
+
+738: Qxh6# 
+
+739: Nh6# 
+
+740: Qh6# 
+
+741: Qf7# 
+
+742: Qg7# 
+
+743: e6# 
+
+744: Rg6# 
+
+745: ...Be4# 
+
+746: ...Rc2# 
+
+747: ...Rh1# 
+
+748: ...Qf3# 
+
+749: ...Qh1# 
+
+750: ...g5# 
+
+751: ...Bc4# 
+
+752: ...Nc2# 
+
+753: ...Qxg1# 
+
+754: ...Qh1# 
+
+755: ...Rh4# 
+
+756: ...Qf3# 
+
+757: Qf6# 
+
+758: Qg5# 
+
+759: Qe7# 
+
+760: Nh6# 
+
+761: Qe5# 
+
+762: Qf5# 
+
+763: Rgb7# 
+
+764: Qh8# 
+
+765: b6# 
+
+766: Rxh6# 
+
+767: Qxh7# 
+
+768: Rxh6# 
+
+769: g5# 
+
+770: Qe7# 
+
+771: Qd5# 
+
+772: Qf7# 
+
+773: Bb4# 
+
+774: Ne7# 
+
+775: ...Bc3# 
+
+776: ...Qf4# 
+
+777: ...Qh3# 
+
+778: ...Qh3# 
+
+779: ...Rd5# 
+
+780: ...Ra2# 
+
+781: ...Rc3# 
+
+782: ...Qf1# 
+
+783: ...Bc3# 
+
+784: ...Bc5# 
+
+785: ...g4# 
+
+786: ...Qe2# 
+
+787: Rxg8# 
+
+788: Rd8# 
+
+789: Qxh7# 
+
+790: Qg7# 
+
+791: Qxh6# 
+
+792: Qe6# 
+
+793: Rxh7# 
+
+794: Rh7# 
+
+795: Qe6# 
+
+796: Rf8# 
+
+797: Qxh6# 
+
+798: Qe5# 
+
+799: ...Qb2# 
+
+800: ...Nc2# 
+
+801: ...Qc6# 
+
+802: ...Bd4# 
+
+803: ...Rf1# 
+
+804: ...Bf1# 
+
+805: ...Nh3# 
+
+806: ...Rxh3# 
+
+807: ...Qg3# 
+
+808: ...Rd1# 
+
+809: ...Qb5# 
+
+810: ...Qf3# 
+
+811: Nxd7# 
+
+812: b3# 
+
+813: Rg8# 
+
+814: Bxe7# 
+
+815: Rd1# 
+
+816: Ne7# 
+
+817: Qb6# 
+
+818: Nd7# 
+
+819: Qf5# 
+
+820: Qa5# 
+
+821: Qh7# 
+
+822: Rh6# 
+
+823: ...Bc4# 
+
+824: ...Ne3# 
+
+825: ...Qf1# 
+
+826: ...Qg2# 
+
+827: ...Nfe1# 
+
+828: ...Qxg2# 
+
+829: ...Nd3# 
+
+830: ...Qe2# 
+
+831: ...Qxg2# 
+
+832: ...Qf3# 
+
+833: ...Qg2# 
+
+834: ...Rxh3# 
+
+835: Qxh7# 
+
+836: Qd8# 
+
+837: Rf8# 
+
+838: Qxf7# 
+
+839: Rh8# 
+
+840: Rh8# 
+
+841: Qxf8# 
+
+842: Qxh7# 
+
+843: Nh6# 
+
+844: Rh7# 
+
+845: Qe4# 
+
+846: Qd6# 
+
+847: Qxh6# 
+
+848: Qxh7# 
+
+849: Qd8# 
+
+850: Qg8# 
+
+851: Bxe5# 
+
+852: Qxg6# 
+
+853: ...Rxh2# 
+
+854: ...Qxc3# 
+
+855: ...Qh3# 
+
+856: ...Ne1# 
+
+857: ...Bf3# 
+
+858: ...Qc8# 
+
+859: ...Bh3# 
+
+860: ...Rxh3# 
+
+861: ...Rh4# 
+
+862: ...Qe2# 
+
+863: ...Qh1# 
+
+864: ...Qb2# 
+
+865: Qxg8# 
+
+866: Qf7# 
+
+867: Qxg7# 
+
+868: Qe8# 
+
+869: Rxh7# 
+
+870: Nf6# 
+
+871: Nf5# 
+
+872: Rh7# 
+
+873: Rf8# 
+
+874: Rc6# 
+
+875: Qf7# 
+
+876: Nh6# 
+
+877: Re8# 
+
+878: Re7# 
+
+879: Qg4# 
+
+880: Qd7# 
+
+881: Rf8# 
+
+882: Nf6# 
+
+883: ...Qe4# 
+
+884: ...Qf1# 
+
+885: ...Qa4# 
+
+886: ...Qg4# 
+
+887: ...Qxg4# 
+
+888: ...Qd4# 
+
+889: ...b3# 
+
+890: ...Qg2# 
+
+891: ...Rxh2# 
+
+892: ...Ra1# 
+
+893: ...Ne2# 
+
+894: ...Qh3# 
+
+895: ...Qxf1# 
+
+896: ...Rxh2# 
+
+897: ...Qh3# 
+
+898: ...Rh1# 
+
+899: ...Nf3# 
+
+900: ...Rh4# 
+
+901: Re8# 
+
+902: Rd8# 
+
+903: Qf7# 
+
+904: Rh5# 
+
+905: Rd7# 
+
+906: Rxh7# 
+
+907: d6# 
+
+908: Rxh8# 
+
+909: R6e6# 
+
+910: Qh7# 
+
+911: Qd5# 
+
+912: Rd6# 
+
+913: R4f6# 
+
+914: Rh6# 
+
+915: Qxh7# 
+
+916: Qa2# 
+
+917: Qh2# 
+
+918: Qh4# 
+
+919: ...Nc3# 
+
+920: ...Re1# 
+
+921: ...Qh4# 
+
+922: ...Rxh4# 
+
+923: ...Ne5# 
+
+924: ...Rxh2# 
+
+925: ...Qh2# 
+
+926: ...Bd3# 
+
+927: ...e2# 
+
+928: ...f4# 
+
+929: ...Rxh3# 
+
+930: ...Ne5# 
+
+931: Qd7# 
+
+932: Qe7# 
+
+933: Qe7# 
+
+934: Qe4# 
+
+935: Nc6# 
+
+936: Qxh6# 
+
+937: Rh8# 
+
+938: Qxh7# 
+
+939: Qh5# 
+
+940: Bf6# 
+
+941: Qh5# 
+
+942: Qf8# 
+
+943: Qxg6# 
+
+944: Rc6# 
+
+945: Qg7# 
+
+946: Nf6# 
+
+947: Rg3# 
+
+948: Rh7# 
+
+949: Qd7# 
+
+950: Qd7# 
+
+951: Rf8# 
+
+952: Qd7# 
+
+953: Qd7# 
+
+954: Rxh8# 
+
+955: Qxg7# 
+
+956: Rh6# 
+
+957: Rh6# 
+
+958: Rh6# 
+
+959: Qxg7# 
+
+960: Qf5# 
+
+961: Qc6# 
+
+962: g4# 
+
+963: Qh8# 
+
+964: Q4f6# 
+
+965: Qd6# 
+
+966: Rd7# 
+
+967: Qd8# 
+
+968: Bf8# 
+
+969: Bg7# 
+
+970: Qxg7# 
+
+971: Bc7# 
+
+972: Nc6# 
+
+973: ...Nf4# 
+
+974: ...Nh3# 
+
+975: ...Re4# 
+
+976: ...Bxc2# 
+
+977: ...Qf3# 
+
+978: ...Be2# 
+
+979: ...Re1# 
+
+980: ...Nb3# 
+
+981: ...Qg4# 
+
+982: ...Rxh3# 
+
+983: ...R3d4# 
+
+984: ...Rd1# 
+
+985: Rd7# 
+
+986: Nf6# 
+
+987: Qf8# 
+
+988: Rxh7# 
+
+989: Rd5# 
+
+990: Qf5# 
+
+991: Rh6# 
+
+992: Qd5# 
+
+993: Qxg7# 
+
+994: Qg5# 
+
+995: Re8# 
+
+996: g6# 
+
+997: Qxg5# 
+
+998: Rxd5# 
+
+999: Rg8# 
+
+1000: Rxh8# 
+
+1001: Qf1# 
+
+1002: Qf5# 
+
+1003: Qxh5# 
+
+1004: Rh5# 
+
+1005: f7# 
+
+1006: Nd6# 
+
+1007: Qb4# 
+
+1008: Ne4# 
+
+1009: ...Qf3# 
+
+1010: ...Qf2# 
+
+1011: ...Qh2# 
+
+1012: ...Nh3# 
+
+1013: ...Qg2# 
+
+1014: ...Rd1# 
+
+1015: ...Qh4# 
+
+1016: ...Qf3# 
+
+1017: ...Qh3# 
+
+1018: ...Qf3# 
+
+1019: ...Re5# 
+
+1020: ...e5# 
+
+1021: Qxh7# 
+
+1022: Ng6# 
+
+1023: Bc4# 
+
+1024: Rg8# 
+
+1025: Rxh7# 
+
+1026: Rg8# 
+
+1027: Qxg8# 
+
+1028: Qxh6# 
+
+1029: Rh7# 
+
+1030: Rh6# 
+
+1031: Qf7# 
+
+1032: Qxh6# 
+
+1033: Qf7# 
+
+1034: Qxh7# 
+
+1035: Nh6# 
+
+1036: Qxg7# 
+
+1037: Rc6# 
+
+1038: Qa3# 
+
+1039: Qd5# 
+
+1040: Qxe8# 
+
+1041: Ng6# 
+
+1042: Rxf4# 
+
+1043: Qxh5# 
+
+1044: Rd8# 
+
+1045: ...Rh3# 
+
+1046: ...Rd4# 
+
+1047: ...Qf1# 
+
+1048: ...Bf1# 
+
+1049: ...Nf3# 
+
+1050: ...Re1# 
+
+1051: ...Rh4# 
+
+1052: ...Qf1# 
+
+1053: ...Nh3# 
+
+1054: ...b4# 
+
+1055: ...f2# 
+
+1056: ...Qf1# 
+
+1057: Rh8# 
+
+1058: Bb5# 
+
+1059: Qb6# 
+
+1060: Nxg6# 
+
+1061: Nxg6# 
+
+1062: Rh6# 
+
+1063: g4# 
+
+1064: g4# 
+
+1065: Rxh6# 
+
+1066: Bxe5# 
+
+1067: Qd4# 
+
+1068: Rd7# 
+
+1069: Rd6# 
+
+1070: g5# 
+
+1071: Rh8# 
+
+1072: Nf7# 
+
+1073: Bxg5# 
+
+1074: Qf7# 
+
+1075: Rh2# 
+
+1076: Nh6# 
+
+1077: Qf7# 
+
+1078: Qd8# 
+
+1079: Qd6# 
+
+1080: Qxh6# 
+
+1081: Bxg7# 
+
+1082: Qf6# 
+
+1083: Bxg7# 
+
+1084: Bxf7# 
+
+1085: Rxh6# 
+
+1086: Qd3# 
+
+1087: Rh7# 
+
+1088: Qf5# 
+
+1089: Qe7# 
+
+1090: d6# 
+
+1091: Ne7# 
+
+1092: Rd7# 
+
+1093: ...Qf3# 
+
+1094: ...Rxh2# 
+
+1095: ...Ng3# 
+
+1096: ...Qf2# 
+
+1097: ...Nhf2# 
+
+1098: ...Rh1# 
+
+1099: ...Rh5# 
+
+1100: ...Bc5# 
+
+1101: ...Qf2# 
+
+1102: ...Rd2# 
+
+1103: ...Re3# 
+
+1104: ...Qg2# 
+
+1105: ...Bg2# 
+
+1106: ...Ne3# 
+
+1107: ...Qg1# 
+
+1108: ...b3# 
+
+1109: ...Bg4# 
+
+1110: ...Qb6# 
+
+1111: ...g5#
