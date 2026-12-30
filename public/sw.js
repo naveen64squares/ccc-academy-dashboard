@@ -1,8 +1,8 @@
-const CACHE_NAME = 'ccc-academy-shell-v1';
+const CACHE_NAME = 'ccc-academy-shell-v2';
 const APP_SHELL = [
   '/',
   '/index.html',
-  '/manifest.json',
+  '/manifest.webmanifest',
   '/ccc-logo.png',
   '/favicon.svg',
   '/icons/icon-192.png',
