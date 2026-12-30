@@ -349,119 +349,220 @@ export function InvoicesTrackerPanel() {
             />
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                <tr>
-                  <th className="px-5 py-3.5">Student Name</th>
-                  <th className="px-4 py-3.5">Invoice #</th>
-                  <th className="px-4 py-3.5 text-right">Total Amount Due</th>
-                  <th className="px-4 py-3.5">Issued Date</th>
-                  <th className="px-4 py-3.5">Due Date</th>
-                  <th className="px-4 py-3.5 text-center">Sent Status</th>
-                  <th className="px-4 py-3.5">Payment Status</th>
-                  <th className="px-5 py-3.5 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {visibleInvoices.map((inv) => {
-                  const overdue = isInvoiceOverdue(inv, todayStr);
-                  const isPaid = inv.status === 'paid';
-                  return (
-                    <tr
-                      key={inv.id}
-                      className={`hover:bg-slate-50/70 ${overdue ? 'bg-rose-50/35' : ''}`}
-                    >
-                      <td className="px-5 py-3.5">
-                        <div className="font-semibold text-navy-900">{inv.student_name}</div>
-                        {inv.student_code && (
-                          <div className="text-[11px] text-slate-500">{inv.student_code}</div>
-                        )}
-                      </td>
-                      <td className="px-4 py-3.5 font-mono text-xs font-semibold text-navy-900 whitespace-nowrap">
-                        {inv.invoice_number}
-                      </td>
-                      <td className="px-4 py-3.5 text-right whitespace-nowrap">
-                        <div className="font-bold text-navy-900">
+          <>
+            {/* Mobile card list */}
+            <div className="divide-y divide-slate-100 md:hidden">
+              {visibleInvoices.map((inv) => {
+                const overdue = isInvoiceOverdue(inv, todayStr);
+                const isPaid = inv.status === 'paid';
+                return (
+                  <div
+                    key={inv.id}
+                    className={`p-4 space-y-3 ${overdue ? 'bg-rose-50/40' : 'bg-white'}`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="truncate font-semibold text-navy-900">
+                          {inv.student_name}
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
+                          <span className="font-mono font-semibold text-navy-800">
+                            {inv.invoice_number}
+                          </span>
+                          {inv.student_code && <span>· {inv.student_code}</span>}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="text-sm font-bold text-navy-900">
                           {formatCurrency(inv.total_amount, inv.currency)}
                         </div>
                         {inv.discount_percent > 0 && (
-                          <div className="text-[10px] text-emerald-700 font-medium">
+                          <div className="text-[10px] font-medium text-emerald-700">
                             {inv.discount_percent}% off · Sub{' '}
                             {formatCurrency(inv.subtotal, inv.currency)}
                           </div>
                         )}
-                      </td>
-                      <td className="px-4 py-3.5 text-xs text-slate-600 whitespace-nowrap">
-                        {formatDate(inv.issued_date)}
-                      </td>
-                      <td className="px-4 py-3.5 text-xs font-medium whitespace-nowrap">
-                        <span className={overdue ? 'text-rose-700 font-semibold' : 'text-slate-600'}>
-                          {formatDate(inv.due_date)}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
+                      <span>Issued {formatDate(inv.issued_date)}</span>
+                      <span>·</span>
+                      <span className={overdue ? 'font-semibold text-rose-700' : ''}>
+                        Due {formatDate(inv.due_date)}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <StatusBadge
+                        label={isPaid ? 'Paid' : overdue ? 'Overdue' : 'Due'}
+                        tone={isPaid ? 'green' : overdue ? 'red' : 'amber'}
+                        dot
+                      />
+                      {inv.sent_via_whatsapp ? (
+                        <StatusBadge label="Sent" tone="green" dot />
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleSent(inv)}
+                          className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600 ring-1 ring-inset ring-slate-200 hover:bg-emerald-50 hover:text-emerald-700"
+                        >
+                          <MessageCircle className="h-3 w-3" />
+                          Not Sent
+                        </button>
+                      )}
+                      {isPaid && inv.paid_at && (
+                        <span className="text-[10px] text-slate-500">
+                          {formatDate(inv.paid_at)}
+                          {inv.payment_mode ? ` · ${PAYMENT_MODE_LABELS[inv.payment_mode]}` : ''}
                         </span>
-                      </td>
-                      <td className="px-4 py-3.5 text-center whitespace-nowrap">
-                        {inv.sent_via_whatsapp ? (
-                          <StatusBadge label="Sent" tone="green" dot />
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => void handleToggleSent(inv)}
-                            title="Click to mark as sent via WhatsApp"
-                            className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600 ring-1 ring-inset ring-slate-200 hover:bg-emerald-50 hover:text-emerald-700 hover:ring-emerald-200"
-                          >
-                            <MessageCircle className="h-3 w-3" />
-                            Not Sent
-                          </button>
-                        )}
-                      </td>
-                      <td className="px-4 py-3.5 whitespace-nowrap">
-                        <StatusBadge
-                          label={isPaid ? 'Paid' : overdue ? 'Overdue' : 'Due'}
-                          tone={isPaid ? 'green' : overdue ? 'red' : 'amber'}
-                          dot
-                        />
-                        {isPaid && inv.paid_at && (
-                          <div className="mt-0.5 text-[10px] text-slate-500">
-                            {formatDate(inv.paid_at)}
-                            {inv.payment_mode ? ` · ${PAYMENT_MODE_LABELS[inv.payment_mode]}` : ''}
-                            {inv.transaction_ref ? ` · ${inv.transaction_ref}` : ''}
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => openEditInvoiceModal(inv)}
+                        className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-navy-800 hover:bg-slate-50"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        Edit
+                      </button>
+                      {isPaid ? (
+                        <span className="inline-flex min-h-[38px] flex-1 items-center justify-center rounded-lg bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200">
+                          Settled
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => openMarkPaidModal(inv)}
+                          className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          Mark as Paid
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop table */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th className="px-5 py-3.5">Student Name</th>
+                    <th className="px-4 py-3.5">Invoice #</th>
+                    <th className="px-4 py-3.5 text-right">Total Amount Due</th>
+                    <th className="px-4 py-3.5">Issued Date</th>
+                    <th className="px-4 py-3.5">Due Date</th>
+                    <th className="px-4 py-3.5 text-center">Sent Status</th>
+                    <th className="px-4 py-3.5">Payment Status</th>
+                    <th className="px-5 py-3.5 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {visibleInvoices.map((inv) => {
+                    const overdue = isInvoiceOverdue(inv, todayStr);
+                    const isPaid = inv.status === 'paid';
+                    return (
+                      <tr
+                        key={inv.id}
+                        className={`hover:bg-slate-50/70 ${overdue ? 'bg-rose-50/35' : ''}`}
+                      >
+                        <td className="px-5 py-3.5">
+                          <div className="font-semibold text-navy-900">{inv.student_name}</div>
+                          {inv.student_code && (
+                            <div className="text-[11px] text-slate-500">{inv.student_code}</div>
+                          )}
+                        </td>
+                        <td className="px-4 py-3.5 font-mono text-xs font-semibold text-navy-900 whitespace-nowrap">
+                          {inv.invoice_number}
+                        </td>
+                        <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                          <div className="font-bold text-navy-900">
+                            {formatCurrency(inv.total_amount, inv.currency)}
                           </div>
-                        )}
-                      </td>
-                      <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center justify-end gap-2">
-                          <button
-                            type="button"
-                            onClick={() => openEditInvoiceModal(inv)}
-                            title={`Edit ${inv.invoice_number}`}
-                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-navy-800 hover:bg-slate-100"
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                            Edit
-                          </button>
-                          {isPaid ? (
-                            <span className="text-[11px] font-semibold text-emerald-700">
-                              Settled
-                            </span>
+                          {inv.discount_percent > 0 && (
+                            <div className="text-[10px] text-emerald-700 font-medium">
+                              {inv.discount_percent}% off · Sub{' '}
+                              {formatCurrency(inv.subtotal, inv.currency)}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-4 py-3.5 text-xs text-slate-600 whitespace-nowrap">
+                          {formatDate(inv.issued_date)}
+                        </td>
+                        <td className="px-4 py-3.5 text-xs font-medium whitespace-nowrap">
+                          <span className={overdue ? 'text-rose-700 font-semibold' : 'text-slate-600'}>
+                            {formatDate(inv.due_date)}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3.5 text-center whitespace-nowrap">
+                          {inv.sent_via_whatsapp ? (
+                            <StatusBadge label="Sent" tone="green" dot />
                           ) : (
                             <button
                               type="button"
-                              onClick={() => openMarkPaidModal(inv)}
-                              className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                              onClick={() => void handleToggleSent(inv)}
+                              title="Click to mark as sent via WhatsApp"
+                              className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600 ring-1 ring-inset ring-slate-200 hover:bg-emerald-50 hover:text-emerald-700 hover:ring-emerald-200"
                             >
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                              Mark as Paid
+                              <MessageCircle className="h-3 w-3" />
+                              Not Sent
                             </button>
                           )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                        </td>
+                        <td className="px-4 py-3.5 whitespace-nowrap">
+                          <StatusBadge
+                            label={isPaid ? 'Paid' : overdue ? 'Overdue' : 'Due'}
+                            tone={isPaid ? 'green' : overdue ? 'red' : 'amber'}
+                            dot
+                          />
+                          {isPaid && inv.paid_at && (
+                            <div className="mt-0.5 text-[10px] text-slate-500">
+                              {formatDate(inv.paid_at)}
+                              {inv.payment_mode ? ` · ${PAYMENT_MODE_LABELS[inv.payment_mode]}` : ''}
+                              {inv.transaction_ref ? ` · ${inv.transaction_ref}` : ''}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => openEditInvoiceModal(inv)}
+                              title={`Edit ${inv.invoice_number}`}
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-navy-800 hover:bg-slate-100"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                              Edit
+                            </button>
+                            {isPaid ? (
+                              <span className="text-[11px] font-semibold text-emerald-700">
+                                Settled
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => openMarkPaidModal(inv)}
+                                className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                Mark as Paid
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
 

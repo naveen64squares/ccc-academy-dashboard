@@ -19,7 +19,7 @@ export function Topbar({ onMenuClick }: TopbarProps) {
     ROUTE_PERMISSIONS.find((r) => r.path === location.pathname) ?? ROUTE_PERMISSIONS[0];
 
   return (
-    <header className="sticky top-0 z-20 border-b border-slate-200/80 bg-white/90 backdrop-blur">
+    <header className="sticky top-0 z-20 border-b border-slate-200/80 bg-white/90 pt-safe backdrop-blur">
       <div className="flex h-16 items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
         <div className="flex items-center gap-3 min-w-0">
           <button

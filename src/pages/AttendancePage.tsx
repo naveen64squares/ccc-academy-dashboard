@@ -742,7 +742,128 @@ export function AttendancePage() {
           </div>
 
           <div className="card overflow-hidden">
-            <div className="overflow-x-auto">
+            {/* Mobile Daily Sheet card list */}
+            <div className="divide-y divide-slate-100 md:hidden">
+              {sheetStudents.slice(0, 60).map((stu) => {
+                const selected = marks[stu.id];
+                const existing = existingForDate.get(stu.id);
+                const prevDeducted = Number(existing?.classes_deducted ?? 0);
+                const presentDeduction =
+                  existing && existing.status === 'present' && prevDeducted > 0
+                    ? prevDeducted
+                    : 1;
+                const newDeducted = selected
+                  ? selected === 'present'
+                    ? presentDeduction
+                    : 0
+                  : prevDeducted;
+                const delta = Math.round((newDeducted - prevDeducted) * 100) / 100;
+                const projectedBalance =
+                  Math.round((Number(stu.balance_classes) - delta) * 100) / 100;
+                const isModified =
+                  Boolean(selected) &&
+                  (!existing ||
+                    normalizeSheetStatus(existing.status) !== selected ||
+                    (existing.notes?.trim() || '') !== (notesMap[stu.id]?.trim() || ''));
+                const willBeUrgent = projectedBalance <= 0;
+                const willBeLow = projectedBalance > 0 && projectedBalance <= 2;
+
+                return (
+                  <div
+                    key={stu.id}
+                    className={`p-4 space-y-2.5 ${
+                      isModified
+                        ? 'bg-gold-50/35'
+                        : selected === 'present'
+                          ? 'bg-emerald-50/20'
+                          : stu.balance_classes <= 0
+                            ? 'bg-rose-50/25'
+                            : 'bg-white'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-bold text-navy-900">
+                          {stu.full_name}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {CLASS_TYPE_LABELS[stu.class_type]}
+                          {existing && (
+                            <span className="ml-1.5 font-medium text-emerald-700">
+                              · Saved: {ATTENDANCE_STATUS_LABELS[existing.status]}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      {delta !== 0 ? (
+                        <span
+                          className={`shrink-0 inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                            delta < 0
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : willBeUrgent
+                                ? 'bg-rose-100 text-rose-800'
+                                : willBeLow
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-slate-100 text-slate-800'
+                          }`}
+                        >
+                          {formatClassCount(stu.balance_classes)} → {formatClassCount(projectedBalance)}
+                        </span>
+                      ) : (
+                        <StatusBadge
+                          label={`${formatClassCount(stu.balance_classes)} cls`}
+                          tone={
+                            stu.balance_classes <= 0
+                              ? 'red'
+                              : stu.balance_classes <= 2
+                                ? 'amber'
+                                : 'slate'
+                          }
+                          dot={stu.balance_classes <= 2}
+                        />
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {SHEET_BUTTONS.map((btn) => {
+                        const isActive = selected === btn.value;
+                        return (
+                          <button
+                            key={btn.value}
+                            type="button"
+                            onClick={() =>
+                              setMarks((prev) => ({
+                                ...prev,
+                                [stu.id]: btn.value,
+                              }))
+                            }
+                            className={`min-h-[34px] rounded-lg px-3 py-1 text-[11px] font-semibold ring-1 ring-inset transition-colors ${
+                              isActive
+                                ? btn.activeClass
+                                : 'bg-white text-slate-600 ring-slate-200 hover:bg-slate-50'
+                            }`}
+                          >
+                            {btn.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <input
+                      type="text"
+                      value={notesMap[stu.id] ?? ''}
+                      onChange={(e) =>
+                        setNotesMap((prev) => ({ ...prev, [stu.id]: e.target.value }))
+                      }
+                      placeholder="Optional note…"
+                      className="input-field py-1.5 text-xs"
+                    />
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="hidden overflow-x-auto md:block">
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                   <tr>
@@ -1085,7 +1206,150 @@ export function AttendancePage() {
           </div>
 
           <div className="card overflow-hidden">
-            <div className="overflow-x-auto">
+            {/* Mobile card list */}
+            <div className="divide-y divide-slate-100 md:hidden">
+              {visibleLogs.slice(0, 80).map((log) => {
+                const stu = students.find((s) => s.id === log.student_id);
+                const batch = batches.find((b) => b.id === log.batch_id);
+                const coach = coaches.find((c) => c.id === log.coach_id);
+                const isPresent = log.status === 'present';
+                const effFee = getEffectiveClassFee(log, myCoachRecord);
+                return (
+                  <div key={log.id} className="p-4 space-y-2.5 bg-white">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        {!isStudent && (
+                          <div className="truncate text-sm font-bold text-navy-900">
+                            {stu?.full_name ?? '—'}
+                          </div>
+                        )}
+                        <div className="text-[11px] font-medium text-slate-600">
+                          {formatDate(log.session_date)} · {formatTime12Hour(log.session_time)}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {batch?.name ?? '1-on-1 Private'}
+                          {coach ? ` · ${coach.title ? coach.title + ' ' : ''}${coach.name}` : ''}
+                        </div>
+                      </div>
+                      <StatusBadge
+                        label={ATTENDANCE_STATUS_LABELS[log.status]}
+                        tone={
+                          log.status === 'present'
+                            ? 'green'
+                            : log.status === 'holiday'
+                              ? 'indigo'
+                              : log.status === 'absent_excused'
+                                ? 'blue'
+                                : log.status === 'rescheduled'
+                                  ? 'slate'
+                                  : 'red'
+                        }
+                        dot
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="text-slate-600">
+                        Deducted:{' '}
+                        <strong className="text-navy-900">
+                          {formatClassCount(log.classes_deducted)}
+                        </strong>
+                      </span>
+
+                      {isAdmin && (
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11px] text-slate-500">Fee ₹</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="10"
+                            value={
+                              inlineFeeDrafts[log.id] !== undefined
+                                ? inlineFeeDrafts[log.id]
+                                : Number(log.coach_fee ?? 0) > 0
+                                  ? String(Number(log.coach_fee))
+                                  : ''
+                            }
+                            placeholder="0"
+                            onChange={(e) =>
+                              setInlineFeeDrafts((prev) => ({
+                                ...prev,
+                                [log.id]: e.target.value,
+                              }))
+                            }
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                void handleSaveInlineFee(log);
+                              }
+                            }}
+                            onBlur={() => void handleSaveInlineFee(log)}
+                            aria-label="Coach fee in INR"
+                            className="w-20 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-navy-900 focus:border-gold-500 focus:outline-none focus:ring-2 focus:ring-gold-500/20"
+                          />
+                          {inlineFeeDrafts[log.id] !== undefined ? (
+                            <button
+                              type="button"
+                              disabled={savingFeeId === log.id}
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => void handleSaveInlineFee(log)}
+                              className="rounded-md bg-navy-900 p-1.5 text-gold-300"
+                              aria-label="Save coach fee"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                            </button>
+                          ) : savedFeeId === log.id ? (
+                            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                          ) : null}
+                        </div>
+                      )}
+
+                      {isCoach && (
+                        <span className="text-xs font-semibold text-navy-900">
+                          {!isPresent
+                            ? '₹0'
+                            : effFee > 0
+                              ? formatCurrency(effFee, myCoachRecord?.currency ?? 'INR')
+                              : '—'}
+                        </span>
+                      )}
+                    </div>
+
+                    {log.notes && (
+                      <p className="rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-600">
+                        {log.notes}
+                      </p>
+                    )}
+
+                    {isAdmin && (
+                      <div className="flex items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(log)}
+                          className="inline-flex min-h-[34px] flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-gold-700"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeletingLog(log);
+                            setDeleteLogError(null);
+                          }}
+                          className="inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1 text-xs font-semibold text-rose-700"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Delete
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="hidden overflow-x-auto md:block">
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                   <tr>

@@ -273,7 +273,7 @@ export function GeminiAgentWidget() {
         <div
           role="dialog"
           aria-label="Gemini AI Command Agent"
-          className="fixed bottom-20 right-5 z-50 flex h-[540px] max-h-[calc(100vh-6.5rem)] w-[390px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+          className="fixed bottom-[calc(8.25rem+env(safe-area-inset-bottom,0px))] left-3 right-3 z-50 flex h-[520px] max-h-[calc(100dvh-10rem)] w-auto flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl lg:bottom-20 lg:left-auto lg:right-5 lg:h-[540px] lg:max-h-[calc(100vh-6.5rem)] lg:w-[390px]"
         >
           {/* Header */}
           <div className="flex items-center justify-between gap-2 bg-navy-900 px-4 py-3 text-white">
@@ -472,7 +472,7 @@ export function GeminiAgentWidget() {
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
-        className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-full bg-navy-900 px-4 py-3 text-xs font-bold text-gold-300 shadow-lg ring-1 ring-gold-500/40 transition-all hover:scale-[1.03] hover:bg-navy-800 hover:shadow-xl"
+        className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] right-4 z-40 inline-flex items-center gap-2 rounded-full bg-navy-900 px-4 py-3 text-xs font-bold text-gold-300 shadow-lg ring-1 ring-gold-500/40 transition-all hover:scale-[1.03] hover:bg-navy-800 hover:shadow-xl lg:bottom-5 lg:right-5"
       >
         {open ? (
           <>

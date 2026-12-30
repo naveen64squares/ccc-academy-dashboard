@@ -691,7 +691,159 @@ export function StudentsPage() {
           </div>
         ) : (
           <>
-            <div className="overflow-x-auto">
+            {/* Mobile card list */}
+            <div className="divide-y divide-slate-100 md:hidden">
+              {pageStudents.map((s) => {
+                const coach = coaches.find((c) => c.id === s.assigned_coach_id);
+                const isUrgent = s.balance_classes <= 0;
+                const isWarning = s.balance_classes > 0 && s.balance_classes <= 2;
+                return (
+                  <div
+                    key={s.id}
+                    className={`p-4 space-y-2.5 ${
+                      isUrgent
+                        ? 'bg-rose-50/45'
+                        : isWarning
+                          ? 'bg-amber-50/40'
+                          : 'bg-white'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedStudentId(s.id)}
+                        className="min-w-0 text-left"
+                      >
+                        <div className="truncate text-sm font-bold text-navy-900">
+                          {s.full_name}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {s.student_code ? `${s.student_code} · ` : ''}
+                          {coach ? `${coach.title ? coach.title + ' ' : ''}${coach.name}` : 'Unassigned'}
+                        </div>
+                      </button>
+                      <StatusBadge
+                        label={
+                          isUrgent
+                            ? `${s.balance_classes} cls · Urgent`
+                            : `${s.balance_classes} cls`
+                        }
+                        tone={isUrgent ? 'red' : isWarning ? 'amber' : 'slate'}
+                        dot={isUrgent || isWarning}
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-600">
+                      <span className="font-medium text-navy-800">
+                        {CLASS_TYPE_LABELS[s.class_type]}
+                      </span>
+                      <span>·</span>
+                      <span>{s.fee_plan}</span>
+                      <span>·</span>
+                      <StatusBadge
+                        label={STUDENT_STATUS_LABELS[s.status]}
+                        tone={
+                          s.status === 'active'
+                            ? 'green'
+                            : s.status === 'trial'
+                              ? 'blue'
+                              : s.status === 'paused'
+                                ? 'amber'
+                                : 'slate'
+                        }
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
+                      <span>{s.parent_name || '—'}</span>
+                      {s.parent_phone && <span>· {s.parent_phone}</span>}
+                      <span>· {s.country}</span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      {(isUrgent || isWarning) && s.parent_phone && (
+                        <a
+                          href={buildWhatsAppReminderUrl(
+                            s.parent_phone,
+                            s.full_name,
+                            s.balance_classes,
+                            s.fee_plan,
+                            undefined,
+                            s.parent_name,
+                          )}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5" />
+                          WA
+                        </a>
+                      )}
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => setReportStudentId(s.id)}
+                          className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-navy-900 px-2.5 py-1 text-[11px] font-semibold text-gold-300 hover:bg-navy-800"
+                        >
+                          <Receipt className="h-3.5 w-3.5" />
+                          Invoice
+                        </button>
+                      )}
+                      {canEditStudent(s) && (
+                        <button
+                          type="button"
+                          onClick={() => setReportStudentId(s.id)}
+                          className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
+                            s.balance_classes === 0
+                              ? 'bg-rose-600 text-white'
+                              : 'bg-slate-100 text-navy-800 ring-1 ring-slate-200'
+                          }`}
+                        >
+                          <FileText className="h-3.5 w-3.5" />
+                          Report
+                        </button>
+                      )}
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setInviteTarget({
+                              recordId: s.id,
+                              fullName: s.full_name,
+                              email: s.email ?? '',
+                              role: 'student',
+                            })
+                          }
+                          className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-800"
+                        >
+                          <Send className="h-3.5 w-3.5" />
+                          Invite
+                        </button>
+                      )}
+                      {canEditStudent(s) && (
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(s)}
+                          className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          Edit
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setSelectedStudentId(s.id)}
+                        className="inline-flex min-h-[34px] items-center rounded-lg px-2 py-1 text-[11px] font-semibold text-gold-700"
+                      >
+                        Profile →
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="hidden overflow-x-auto md:block">
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                   <tr>
