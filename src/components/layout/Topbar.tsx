@@ -1,4 +1,4 @@
-import { Menu, ShieldCheck, Sparkles } from 'lucide-react';
+import { Menu, Sparkles } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { ROLE_LABELS } from '../../lib/format';
@@ -38,8 +38,8 @@ export function Topbar({ onMenuClick }: TopbarProps) {
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
-          {isDemoMode ? (
+        {isDemoMode && (
+          <div className="flex items-center gap-3">
             <div className="flex items-center gap-1.5 rounded-lg border border-gold-200 bg-gold-50 p-1">
               <span className="hidden items-center gap-1 px-2 text-[11px] font-semibold text-gold-800 md:inline-flex">
                 <Sparkles className="h-3.5 w-3.5 text-gold-600" />
@@ -60,13 +60,8 @@ export function Topbar({ onMenuClick }: TopbarProps) {
                 </button>
               ))}
             </div>
-          ) : (
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200">
-              <ShieldCheck className="h-3.5 w-3.5" />
-              Supabase Live
-            </div>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     </header>
   );
