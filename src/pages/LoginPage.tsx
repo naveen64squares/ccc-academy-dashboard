@@ -4,7 +4,6 @@ import {
   ArrowRight,
   Award,
   CheckCircle2,
-  Database,
   GraduationCap,
   Info,
   Lock,
@@ -91,14 +90,7 @@ const DEMO_CARDS: Array<{
 ];
 
 export function LoginPage() {
-  const {
-    loginWithEmail,
-    loginWithGoogle,
-    loginAsDemoRole,
-    isDemoMode,
-    supabaseReady,
-    setDemoMode,
-  } = useAuth();
+  const { loginWithEmail, loginWithGoogle, loginAsDemoRole, isDemoMode } = useAuth();
   const navigate = useNavigate();
 
   const [email, setEmail] = useState('');
@@ -201,29 +193,9 @@ export function LoginPage() {
             <BrandMark dark={false} />
           </div>
 
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <h2 className="text-2xl font-bold tracking-tight text-navy-900">Sign in to Academy</h2>
-              <p className="mt-1 text-sm text-slate-500">coimbatorechesscentre.com portal</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setDemoMode(!isDemoMode)}
-              disabled={!supabaseReady && isDemoMode}
-              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ring-1 ring-inset transition-colors ${
-                isDemoMode
-                  ? 'bg-gold-50 text-gold-800 ring-gold-300'
-                  : 'bg-emerald-50 text-emerald-700 ring-emerald-200'
-              }`}
-              title={
-                supabaseReady
-                  ? 'Toggle between Live Supabase and Demo Mode'
-                  : 'Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to enable Live mode'
-              }
-            >
-              <Database className="h-3.5 w-3.5" />
-              {isDemoMode ? 'Demo Mode' : 'Supabase Live'}
-            </button>
+          <div>
+            <h2 className="text-2xl font-bold tracking-tight text-navy-900">Sign in to Academy</h2>
+            <p className="mt-1 text-sm text-slate-500">coimbatorechesscentre.com portal</p>
           </div>
 
           <div className="card mt-6 p-6 space-y-4">
