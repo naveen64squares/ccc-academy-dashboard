@@ -109,6 +109,7 @@ export function AttendancePage() {
   const [logsStudentSearch, setLogsStudentSearch] = useState('');
   const [logsSort, setLogsSort] = useState<'default' | 'fee_asc' | 'fee_desc'>('default');
   const [showImportCsv, setShowImportCsv] = useState(false);
+  const [sessionDuration, setSessionDuration] = useState<number>(60);
   const [inlineFeeDrafts, setInlineFeeDrafts] = useState<Record<string, string>>({});
   const [savingFeeId, setSavingFeeId] = useState<string | null>(null);
   const [savedFeeId, setSavedFeeId] = useState<string | null>(null);
@@ -243,10 +244,20 @@ export function AttendancePage() {
         ) {
           return null;
         }
+        const defaultDeduction = Math.round((sessionDuration / 60) * 100) / 100;
         const preservedDeduction =
           existing && existing.status === 'present' && Number(existing.classes_deducted) > 0
             ? Number(existing.classes_deducted)
-            : 1;
+            : defaultDeduction;
+        const taggedNote =
+          status === 'present' &&
+          !existing &&
+          sessionDuration !== 60 &&
+          !(noteText && /\b\d+\s*(?:min|mins|minute|minutes)\b/i.test(noteText))
+            ? noteText
+              ? `${sessionDuration} mins · ${noteText}`
+              : `${sessionDuration} mins`
+            : noteText;
         return {
           student_id: stu.id,
           coach_id: isCoach ? coachId : stu.assigned_coach_id ?? coaches[0]?.id ?? null,
@@ -255,11 +266,11 @@ export function AttendancePage() {
           session_time: cleanTime,
           status,
           classes_deducted: status === 'present' ? preservedDeduction : 0,
-          notes: noteText,
+          notes: taggedNote,
         };
       })
       .filter((x): x is NonNullable<typeof x> => Boolean(x));
-  }, [marks, notesMap, sessionTime, students, existingForDate, isCoach, coachId, coaches, sessionDate]);
+  }, [marks, notesMap, sessionTime, sessionDuration, students, existingForDate, isCoach, coachId, coaches, sessionDate]);
 
   const handleSaveSheet = async () => {
     if (changedEntries.length === 0) return;
@@ -557,7 +568,7 @@ export function AttendancePage() {
               ? 'View every session attended and classes deducted from your plan.'
               : isAdmin
                 ? 'Master Admins can mark or update attendance for any past date with automatic balance recalculation.'
-                : 'Marking Present deducts 1 class. Past attendance can only be updated by Master Admin.'}
+                : 'Marking Present deducts proportionally by duration (30m = 0.5, 60m = 1, 90m = 1.5). Past attendance can only be updated by Master Admin.'}
           </p>
         </div>
 
@@ -628,7 +639,7 @@ export function AttendancePage() {
         <div className="space-y-4">
           <div className="card p-4 space-y-3">
             <div className="flex flex-wrap items-end justify-between gap-4">
-              <div className="grid flex-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="grid flex-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
                 <div>
                   <label className="label-text flex items-center gap-1.5">
                     Session Date
@@ -655,6 +666,20 @@ export function AttendancePage() {
                     className="input-field"
                     aria-label="Session time"
                   />
+                </div>
+                <div>
+                  <label className="label-text">Duration</label>
+                  <select
+                    value={sessionDuration}
+                    onChange={(e) => setSessionDuration(Number(e.target.value) || 60)}
+                    className="input-field"
+                    aria-label="Class duration"
+                  >
+                    <option value={30}>30 mins (0.5 cls)</option>
+                    <option value={45}>45 mins (0.75 cls)</option>
+                    <option value={60}>60 mins (1 cls)</option>
+                    <option value={90}>90 mins (1.5 cls)</option>
+                  </select>
                 </div>
                 <div>
                   <label className="label-text">Batch Filter</label>
@@ -758,10 +783,11 @@ export function AttendancePage() {
                     const selected = marks[stu.id];
                     const existing = existingForDate.get(stu.id);
                     const prevDeducted = Number(existing?.classes_deducted ?? 0);
+                    const defaultDeduction = Math.round((sessionDuration / 60) * 100) / 100;
                     const presentDeduction =
                       existing && existing.status === 'present' && prevDeducted > 0
                         ? prevDeducted
-                        : 1;
+                        : defaultDeduction;
                     const newDeducted = selected
                       ? selected === 'present'
                         ? presentDeduction
@@ -1532,8 +1558,14 @@ export function AttendancePage() {
                     setEditStatus(next);
                     if (next === 'present') {
                       const prev = Number(editingLog.classes_deducted ?? 0);
-                      const isHalfSession = /\b30\s*(?:min|mins|minute|minutes)\b/i.test(editNotes);
-                      setEditDeducted(prev > 0 ? formatClassCount(prev) : isHalfSession ? '0.5' : '1');
+                      const minMatch = editNotes.match(/(\d+(?:\.\d+)?)\s*(?:min|mins|minute|minutes)\b/i);
+                      const fromNote =
+                        minMatch && Number(minMatch[1]) > 0
+                          ? Math.round((Number(minMatch[1]) / 60) * 100) / 100
+                          : null;
+                      setEditDeducted(
+                        prev > 0 ? formatClassCount(prev) : fromNote !== null ? formatClassCount(fromNote) : '1',
+                      );
                     } else {
                       setEditDeducted('0');
                     }
@@ -1553,7 +1585,7 @@ export function AttendancePage() {
                   type="number"
                   min="0"
                   max="4"
-                  step="0.5"
+                  step="0.25"
                   value={editDeducted}
                   onChange={(e) => setEditDeducted(e.target.value)}
                   className="input-field"

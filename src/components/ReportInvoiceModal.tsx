@@ -17,6 +17,7 @@ import {
   CLASS_TYPE_LABELS,
   CLASS_TYPE_PRICING,
   CURRENCY_TO_INR,
+  formatClassCount,
   formatDate,
   formatTime12Hour,
   SUPPORTED_CURRENCIES,
@@ -372,7 +373,7 @@ export function ReportInvoiceModal({
         >
           <div className="flex flex-wrap items-center gap-2.5">
             <StatusBadge
-              label={`Balance: ${student.balance_classes} cls`}
+              label={`Balance: ${formatClassCount(student.balance_classes)} cls`}
               tone={student.balance_classes <= 0 ? 'red' : student.balance_classes <= 2 ? 'amber' : 'slate'}
               dot={student.balance_classes <= 2}
             />
