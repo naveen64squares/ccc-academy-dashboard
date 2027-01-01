@@ -722,6 +722,66 @@ export async function downloadInvoicePdf({
   return fileName;
 }
 
+const SHORT_MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+function getSessionDurationMinutes(log: AttendanceLog): number {
+  const noteText = log.notes ?? '';
+  const minMatch = noteText.match(/(\d+)\s*(?:min|mins|minute|minutes)\b/i);
+  if (minMatch) {
+    const parsed = Number(minMatch[1]);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  const deducted = Number(log.classes_deducted);
+  if (Number.isFinite(deducted) && deducted > 0 && deducted < 1) {
+    return Math.round(deducted * 60);
+  }
+  return 60;
+}
+
+function getOrdinalSuffix(day: number): string {
+  if (day >= 11 && day <= 13) return 'th';
+  switch (day % 10) {
+    case 1:
+      return 'st';
+    case 2:
+      return 'nd';
+    case 3:
+      return 'rd';
+    default:
+      return 'th';
+  }
+}
+
+function formatOrdinalDayMonth(isoDate: string): string {
+  const parts = isoDate.slice(0, 10).split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) {
+    return formatDate(isoDate);
+  }
+  const [, month, day] = parts;
+  const monLabel = SHORT_MONTHS[month - 1] ?? '';
+  return `${day}${getOrdinalSuffix(day)} ${monLabel}`.trim();
+}
+
+function formatDotDate(isoDate: string): string {
+  const parts = isoDate.slice(0, 10).split('-');
+  if (parts.length !== 3) return formatDate(isoDate);
+  const [year, month, day] = parts;
+  return `${day.padStart(2, '0')}.${month.padStart(2, '0')}.${year}`;
+}
+
 export function buildCompletionWhatsAppUrl(params: {
   phone: string;
   studentName: string;
@@ -743,9 +803,59 @@ export function buildCompletionWhatsAppUrl(params: {
   const datesList =
     params.completedLogs.length > 0
       ? params.completedLogs
-          .map((log, i) => `${i + 1}. ${formatDate(log.session_date)}`)
+          .map((log, i) => {
+            const mins = getSessionDurationMinutes(log);
+            const durationSuffix = mins < 60 ? ` (${mins} mins)` : '';
+            return `${i + 1}. ${formatDate(log.session_date)}${durationSuffix}`;
+          })
           .join('\n')
       : '(No completed dates logged yet)';
+
+  // Build dynamic Note line for partial (< 60 mins) sessions and extra full-hour classes
+  const noteParts: string[] = [];
+  const partialLogs = params.completedLogs
+    .map((log) => ({ log, mins: getSessionDurationMinutes(log) }))
+    .filter((item) => item.mins < 60);
+
+  if (partialLogs.length === 1) {
+    const { log, mins } = partialLogs[0];
+    noteParts.push(`One ${mins} mins class happened on ${formatOrdinalDayMonth(log.session_date)}.`);
+  } else if (partialLogs.length > 1) {
+    const uniqueMins = new Set(partialLogs.map((p) => p.mins));
+    if (uniqueMins.size === 1) {
+      const mins = partialLogs[0].mins;
+      const dates = partialLogs.map((p) => formatOrdinalDayMonth(p.log.session_date));
+      const formattedDates =
+        dates.length === 2
+          ? `${dates[0]} & ${dates[1]}`
+          : `${dates.slice(0, -1).join(', ')} & ${dates[dates.length - 1]}`;
+      noteParts.push(`${partialLogs.length} ${mins} mins classes happened on ${formattedDates}.`);
+    } else {
+      const entries = partialLogs.map(
+        (p) => `${formatOrdinalDayMonth(p.log.session_date)} (${p.mins} mins)`,
+      );
+      const formattedEntries =
+        entries.length === 2
+          ? `${entries[0]} & ${entries[1]}`
+          : `${entries.slice(0, -1).join(', ')} & ${entries[entries.length - 1]}`;
+      noteParts.push(`Partial classes happened on ${formattedEntries}.`);
+    }
+  }
+
+  if (params.completedLogs.length > params.packageSize) {
+    const extraLogs = params.completedLogs.slice(params.packageSize);
+    const fullHourExtras = extraLogs.filter((log) => getSessionDurationMinutes(log) >= 60);
+    if (fullHourExtras.length === 1) {
+      noteParts.push(
+        `1 extra class happened on ${formatDotDate(fullHourExtras[0].session_date)}.`,
+      );
+    } else if (fullHourExtras.length > 1) {
+      const extraDates = fullHourExtras.map((log) => formatDotDate(log.session_date)).join(', ');
+      noteParts.push(`${fullHourExtras.length} extra classes happened on ${extraDates}.`);
+    }
+  }
+
+  const noteLine = noteParts.length > 0 ? `*Note:* ${noteParts.join(' ')}\n\n` : '';
 
   const hasDiscount = (params.discountPercent ?? 0) > 0;
   const feeLines = hasDiscount
@@ -761,6 +871,7 @@ export function buildCompletionWhatsAppUrl(params: {
     `Here is the *Class Completion Report* for *${params.studentName}* (Coach: ${params.coachName}):\n` +
     `Package: *${params.packageSize} classes* (${params.completedLogs.length} completed)\n\n` +
     `*Completed Class Dates:*\n${datesList}\n\n` +
+    noteLine +
     `*Renewal Invoice:* ${params.invoiceNumber}\n` +
     feeLines +
     `*Due Date:* ${formatDate(params.dueDate)}\n\n` +
