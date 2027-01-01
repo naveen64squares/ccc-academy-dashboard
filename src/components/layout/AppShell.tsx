@@ -11,15 +11,15 @@ export function AppShell() {
   return (
     <div className="min-h-screen bg-[#f4f6f9]">
       <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-      <div className="lg:pl-64 flex min-h-screen flex-col">
+      <div className="flex min-h-screen flex-col lg:pl-64">
         <Topbar onMenuClick={() => setSidebarOpen(true)} />
-        <main className="mobile-main-pad flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:pb-8">
+        <main className="mobile-main-pad flex-1 px-3.5 py-4 pb-20 sm:px-6 sm:py-6 md:pb-8 lg:px-8">
           <div className="mx-auto max-w-7xl">
             <Outlet />
           </div>
         </main>
       </div>
-      <MobileBottomNav onMoreClick={() => setSidebarOpen(true)} />
+      <MobileBottomNav />
       <GeminiAgentWidget />
     </div>
   );

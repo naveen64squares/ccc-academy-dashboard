@@ -4,10 +4,12 @@ import {
   BookOpen,
   CalendarClock,
   CheckCircle2,
+  ChevronRight,
   Clock,
   CreditCard,
   IndianRupee,
   MessageCircle,
+  Plus,
   Target,
   Users,
 } from 'lucide-react';
@@ -604,8 +606,173 @@ export function DashboardPage() {
   ];
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="space-y-5 md:space-y-6">
+      {/* Mobile Native-Style Hero + Quick Actions + Metric Grid (md:hidden) */}
+      <div className="space-y-4 md:hidden">
+        {/* Hero Revenue Card */}
+        <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-navy-950 via-navy-900 to-navy-800 p-5 text-white shadow-[0_10px_28px_rgba(15,23,42,0.22)]">
+          <div className="pointer-events-none absolute -right-8 -top-8 h-32 w-32 rounded-full bg-gold-500/15 blur-2xl" />
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-gold-300">
+                Monthly Revenue (INR)
+              </p>
+              <p className="mt-1.5 text-3xl font-bold tracking-tight tabular-nums text-white">
+                {formatCurrency(currentMonthRevenueINR, 'INR')}
+              </p>
+              <p className="mt-1 text-xs text-slate-300">
+                {currentMonthPaidCount} paid invoice{currentMonthPaidCount === 1 ? '' : 's'} this month
+              </p>
+            </div>
+            <Link
+              to="/payments"
+              className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-full bg-white/10 px-3 py-1.5 text-[11px] font-semibold text-gold-300 ring-1 ring-inset ring-white/15 active:bg-white/20"
+            >
+              Fees
+              <ChevronRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+          <div className="mt-4 flex items-center gap-4 border-t border-white/10 pt-3 text-[11px] text-slate-300">
+            <span>
+              <strong className="text-white tabular-nums">{coaches.filter((c) => c.active).length}</strong> active coaches
+            </span>
+            <span className="h-3 w-px bg-white/15" />
+            <span>
+              <strong className="text-white tabular-nums">{students.length}</strong> students
+            </span>
+          </div>
+        </div>
+
+        {/* Quick-Action Row */}
+        <div className="flex gap-2.5 overflow-x-auto pb-1 -mx-3.5 px-3.5">
+          <Link
+            to="/leads"
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-xl bg-gold-500 px-3.5 py-2 text-xs font-bold text-navy-950 shadow-sm active:scale-[0.98]"
+          >
+            <Plus className="h-4 w-4" />
+            Add Lead
+          </Link>
+          <Link
+            to="/pawn-batches"
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm active:scale-[0.98]"
+          >
+            <MessageCircle className="h-4 w-4" />
+            1st WA Queue
+          </Link>
+          <Link
+            to="/attendance"
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-navy-900 shadow-sm active:scale-[0.98]"
+          >
+            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+            Attendance
+          </Link>
+          <Link
+            to="/students"
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-navy-900 shadow-sm active:scale-[0.98]"
+          >
+            <Users className="h-4 w-4 text-navy-700" />
+            Students
+          </Link>
+        </div>
+
+        {/* Native 2×2 High-Contrast Metric Cards */}
+        <div className="grid grid-cols-2 gap-3">
+          <Link
+            to="/students"
+            className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_2px_12px_rgba(15,23,42,0.05)] active:scale-[0.98] transition-transform"
+          >
+            <div className="flex items-center justify-between">
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-navy-900/10 text-navy-900">
+                <Users className="h-4 w-4" />
+              </span>
+              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                {students.filter((s) => s.status === 'active').length} active
+              </span>
+            </div>
+            <p className="mt-3 text-2xl font-bold tracking-tight tabular-nums text-navy-900">
+              {students.length}
+            </p>
+            <p className="mt-0.5 text-[11px] font-semibold text-slate-500">Total Students</p>
+          </Link>
+
+          <Link
+            to="/students?balance=renewals"
+            className={`rounded-2xl border bg-white p-4 shadow-[0_2px_12px_rgba(15,23,42,0.05)] active:scale-[0.98] transition-transform ${
+              urgentRenewals.length > 0
+                ? 'border-rose-200'
+                : renewalsNeeded.length > 0
+                  ? 'border-amber-200'
+                  : 'border-slate-200/80'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <span
+                className={`flex h-8 w-8 items-center justify-center rounded-xl ${
+                  urgentRenewals.length > 0
+                    ? 'bg-rose-100 text-rose-700'
+                    : renewalsNeeded.length > 0
+                      ? 'bg-amber-100 text-amber-700'
+                      : 'bg-emerald-100 text-emerald-700'
+                }`}
+              >
+                <AlertTriangle className="h-4 w-4" />
+              </span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                  urgentRenewals.length > 0
+                    ? 'bg-rose-50 text-rose-700'
+                    : 'bg-amber-50 text-amber-700'
+                }`}
+              >
+                {urgentRenewals.length} urgent
+              </span>
+            </div>
+            <p className="mt-3 text-2xl font-bold tracking-tight tabular-nums text-navy-900">
+              {renewalsNeeded.length}
+            </p>
+            <p className="mt-0.5 text-[11px] font-semibold text-slate-500">Renewals Needed</p>
+          </Link>
+
+          <Link
+            to="/attendance"
+            className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_2px_12px_rgba(15,23,42,0.05)] active:scale-[0.98] transition-transform"
+          >
+            <div className="flex items-center justify-between">
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
+                <CheckCircle2 className="h-4 w-4" />
+              </span>
+              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                +2%
+              </span>
+            </div>
+            <p className="mt-3 text-2xl font-bold tracking-tight tabular-nums text-navy-900">
+              95%
+            </p>
+            <p className="mt-0.5 text-[11px] font-semibold text-slate-500">Avg. Attendance</p>
+          </Link>
+
+          <Link
+            to="/leads"
+            className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_2px_12px_rgba(15,23,42,0.05)] active:scale-[0.98] transition-transform"
+          >
+            <div className="flex items-center justify-between">
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gold-100 text-gold-700">
+                <Target className="h-4 w-4" />
+              </span>
+              <span className="rounded-full bg-gold-50 px-2 py-0.5 text-[10px] font-bold text-gold-800">
+                Pipeline
+              </span>
+            </div>
+            <p className="mt-3 text-2xl font-bold tracking-tight tabular-nums text-navy-900">
+              {activeLeads.length}
+            </p>
+            <p className="mt-0.5 text-[11px] font-semibold text-slate-500">Active Leads</p>
+          </Link>
+        </div>
+      </div>
+
+      {/* Tablet & Desktop Command Center Header + KPI Grid */}
+      <div className="hidden flex-wrap items-center justify-between gap-4 md:flex">
         <div>
           <h2 className="text-xl font-bold text-navy-900">Academy Command Center</h2>
           <p className="text-sm text-slate-500">
@@ -623,8 +790,8 @@ export function DashboardPage() {
         </div>
       </div>
 
-      {/* KPI Cards */}
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      {/* Desktop KPI Cards */}
+      <div className="hidden gap-4 sm:grid-cols-2 md:grid xl:grid-cols-4">
         <StatCard
           label="Total Students"
           value={students.length}
