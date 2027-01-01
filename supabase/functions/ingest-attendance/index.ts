@@ -28,6 +28,9 @@ interface IngestPayload {
   time?: string;
   duration_minutes?: number | string;
   duration?: number | string;
+  duration_of_class?: number | string;
+  class_duration?: number | string;
+  'Duration of class'?: number | string;
   topic?: string;
   topic_covered?: string;
   notes?: string;
@@ -162,12 +165,16 @@ function calculateClassesDeducted(
   fallbackText: string,
 ): number {
   if (!shouldDeduct) return 0;
-  if (durationMinutes !== null) {
-    return durationMinutes <= 30 ? 0.5 : 1;
+  if (durationMinutes !== null && durationMinutes > 0) {
+    return Math.round((durationMinutes / 60) * 100) / 100;
   }
-  // Fallback when duration_minutes is omitted: inspect topic/notes for "30 mins"
-  if (/\b30\s*(?:min|mins|minute|minutes)\b/i.test(fallbackText)) {
-    return 0.5;
+  // Fallback when duration_minutes is omitted: inspect topic/notes for "<N> mins"
+  const noteMinMatch = fallbackText.match(/(\d+(?:\.\d+)?)\s*(?:min|mins|minute|minutes)\b/i);
+  if (noteMinMatch) {
+    const mins = Number(noteMinMatch[1]);
+    if (Number.isFinite(mins) && mins > 0) {
+      return Math.round((mins / 60) * 100) / 100;
+    }
   }
   return 1;
 }
@@ -257,7 +264,13 @@ Deno.serve(async (req: Request) => {
     const sessionDate = parseSessionDate(rawDate, body.date_order ?? 'MDY');
     const rawTime = body.session_time ?? body.class_time ?? body.time;
     const sessionTime = parseSessionTime(rawTime);
-    const durationMinutes = parseDurationMinutes(body.duration_minutes ?? body.duration);
+    const rawDuration =
+      body.duration_minutes ??
+      body.duration ??
+      body.duration_of_class ??
+      body.class_duration ??
+      body['Duration of class'];
+    const durationMinutes = parseDurationMinutes(rawDuration);
     const topic = String(body.topic_covered ?? body.topic ?? body.notes ?? '').trim();
     const status = normalizeStatus(body.status);
     const shouldDeduct = body.deduct_class !== false && status === 'present';
@@ -428,6 +441,18 @@ Deno.serve(async (req: Request) => {
       });
     }
 
+    const fallbackDurationText = `${topic} ${String(body.notes ?? '')}`;
+    const classesDeducted = calculateClassesDeducted(
+      shouldDeduct,
+      durationMinutes,
+      fallbackDurationText,
+    );
+    // Scale coach_fee proportionally by class duration (e.g., 30 mins = 0.5x, 60 mins = 1x, 90 mins = 1.5x)
+    const feeMultiplier =
+      status === 'present'
+        ? calculateClassesDeducted(true, durationMinutes, fallbackDurationText)
+        : 0;
+
     // 5. Calculate read-only per-class coach_fee from Master Admin's coach configuration
     let computedCoachFee = 0;
     if (
@@ -437,18 +462,14 @@ Deno.serve(async (req: Request) => {
       Number.isFinite(Number(matchedCoach.hourly_or_monthly_rate)) &&
       Number(matchedCoach.hourly_or_monthly_rate) > 0
     ) {
-      computedCoachFee = Number(matchedCoach.hourly_or_monthly_rate);
+      computedCoachFee =
+        Math.round(Number(matchedCoach.hourly_or_monthly_rate) * feeMultiplier * 100) / 100;
     }
 
     const notesParts: string[] = [];
     if (durationMinutes) notesParts.push(`${durationMinutes} mins`);
     if (topic) notesParts.push(topic);
     const notesText = notesParts.length > 0 ? notesParts.join(' · ') : null;
-    const classesDeducted = calculateClassesDeducted(
-      shouldDeduct,
-      durationMinutes,
-      `${topic} ${String(body.notes ?? '')}`,
-    );
 
     const insertPayload = {
       student_id: matchedStudent.id,

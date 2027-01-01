@@ -33,6 +33,7 @@ import {
   CLASS_TYPE_LABELS,
   CLASS_TYPE_PRICING,
   CURRENCY_TO_INR,
+  formatClassCount,
   formatCurrency,
   formatDate,
   PAYMENT_MODE_LABELS,
@@ -739,7 +740,7 @@ export function PaymentsPage() {
               >
                 {students.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.full_name} ({s.balance_classes} cls · {s.country})
+                    {s.full_name} ({formatClassCount(s.balance_classes)} cls · {s.country})
                   </option>
                 ))}
               </select>

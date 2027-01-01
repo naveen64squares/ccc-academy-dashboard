@@ -31,6 +31,7 @@ import {
   buildWhatsAppReminderUrl,
   CLASS_TYPE_LABELS,
   CLASS_TYPE_PRICING,
+  formatClassCount,
   formatDate,
   STUDENT_STATUS_LABELS,
   SUPPORTED_CURRENCIES,
@@ -725,8 +726,8 @@ export function StudentsPage() {
                       <StatusBadge
                         label={
                           isUrgent
-                            ? `${s.balance_classes} cls · Urgent`
-                            : `${s.balance_classes} cls`
+                            ? `${formatClassCount(s.balance_classes)} cls · Urgent`
+                            : `${formatClassCount(s.balance_classes)} cls`
                         }
                         tone={isUrgent ? 'red' : isWarning ? 'amber' : 'slate'}
                         dot={isUrgent || isWarning}
@@ -948,8 +949,8 @@ export function StudentsPage() {
                           <StatusBadge
                             label={
                               isUrgent
-                                ? `${s.balance_classes} cls · Urgent`
-                                : `${s.balance_classes} cls`
+                                ? `${formatClassCount(s.balance_classes)} cls · Urgent`
+                                : `${formatClassCount(s.balance_classes)} cls`
                             }
                             tone={isUrgent ? 'red' : isWarning ? 'amber' : 'slate'}
                             dot={isUrgent || isWarning}
@@ -1308,7 +1309,7 @@ export function StudentsPage() {
             </label>
             <input
               type="number"
-              step="0.5"
+              step="any"
               value={form.balance_classes}
               onChange={(e) => setForm({ ...form, balance_classes: e.target.value })}
               className="input-field"

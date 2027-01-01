@@ -182,7 +182,8 @@ function syncRowViaWebhook_(sheet, rowNum, cols, tz) {
   const rawStudent = String(getVal(cols.student) || '').trim();
   const sessionDate = parseClassDate_(getVal(cols.date), tz);
   const sessionTime = parseClassTime_(getVal(cols.time), tz);
-  const durationMinutes = parseDurationMinutes_(getVal(cols.duration));
+  const rawDuration = String(getVal(cols.duration) || '').trim();
+  const durationMinutes = parseDurationMinutes_(rawDuration);
   const topic = String(getVal(cols.topic) || '').trim();
   const coachEmail = String(getVal(cols.coachEmail) || CONFIG.DEFAULT_COACH_EMAIL || '').trim();
   const coachName = String(getVal(cols.coachName) || CONFIG.DEFAULT_COACH_NAME || '').trim();
@@ -198,6 +199,7 @@ function syncRowViaWebhook_(sheet, rowNum, cols, tz) {
     session_date: sessionDate,
     session_time: sessionTime || undefined,
     duration_minutes: durationMinutes || undefined,
+    duration: rawDuration || undefined,
     topic: topic || undefined,
     status: statusRaw || 'present',
     deduct_class: CONFIG.DEDUCT_CLASSES_ON_SYNC,
@@ -290,8 +292,12 @@ function syncRowDirect_(sheet, rowNum, cols, tz, studentsMap, coachesList) {
     return;
   }
 
-  const coachFee = coach.rate_type === 'hourly' && Number(coach.hourly_or_monthly_rate) > 0
-    ? Number(coach.hourly_or_monthly_rate) : 0;
+  const classesToDeduct =
+    durationMins && durationMins > 0 ? Math.round((durationMins / 60) * 100) / 100 : 1;
+  const coachFee =
+    coach.rate_type === 'hourly' && Number(coach.hourly_or_monthly_rate) > 0
+      ? Math.round(Number(coach.hourly_or_monthly_rate) * classesToDeduct * 100) / 100
+      : 0;
   const notesParts = [];
   if (durationMins) notesParts.push(durationMins + ' mins');
   if (topic) notesParts.push(topic);
@@ -303,7 +309,7 @@ function syncRowDirect_(sheet, rowNum, cols, tz, studentsMap, coachesList) {
     session_date: sessionDate,
     session_time: sessionTime || null,
     status: 'present',
-    classes_deducted: CONFIG.DEDUCT_CLASSES_ON_SYNC ? 1 : 0,
+    classes_deducted: CONFIG.DEDUCT_CLASSES_ON_SYNC ? classesToDeduct : 0,
     coach_fee: coachFee,
     notes: notesParts.length ? notesParts.join(' · ') : null,
   };

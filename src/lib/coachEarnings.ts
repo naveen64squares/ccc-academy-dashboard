@@ -25,7 +25,9 @@ export function getEffectiveClassFee(
     Number.isFinite(defaultRate) &&
     defaultRate > 0
   ) {
-    return defaultRate;
+    const deducted = Number(log.classes_deducted);
+    const multiplier = Number.isFinite(deducted) && deducted > 0 ? deducted : 1;
+    return Math.round(defaultRate * multiplier * 100) / 100;
   }
 
   return 0;
