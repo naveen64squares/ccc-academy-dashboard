@@ -263,6 +263,11 @@ export function classifyPawnPaymentStatus(
     return 'reminder';
   }
 
+  // Treat "paid?" (case-insensitive) as already paid for reminders & queues
+  if (/\bpaid\s*\?/i.test(raw) && !/\bnot\s+paid\b/i.test(raw)) {
+    return 'paid';
+  }
+
   if (
     raw.includes('?') ||
     /\b(?:not\s+paid|unpaid|pending|overdue|due|yet\s+to\s+pay|follow\s*up|asked)\b/.test(low)

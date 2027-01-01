@@ -415,7 +415,12 @@ export function PawnBatchStudentsPage() {
         collected += Number(p.amount);
       }
       const low = (p.payment_text ?? '').toLowerCase();
-      if (low.includes('?') || low.includes('reminder') || low.includes('pending') || low.includes('not paid')) {
+      const category = classifyPawnPaymentStatus(p.payment_text);
+      if (
+        category !== 'paid' &&
+        category !== 'break' &&
+        (low.includes('?') || low.includes('reminder') || low.includes('pending') || low.includes('not paid'))
+      ) {
         pendingReminders++;
       }
     }
