@@ -53,6 +53,7 @@ interface AcademyDataContextValue {
   homeworkPuzzles: HomeworkPuzzle[];
   homeworkPuzzlesError: string | null;
   leads: Lead[];
+  leadsError: string | null;
   puzzles: Puzzle[];
   completedPuzzleIds: string[];
   settings: AcademySettings;
@@ -155,9 +156,13 @@ interface AcademyDataContextValue {
   ) => Promise<{ error: string | null }>;
   submitHomework: (hw: Omit<HomeworkSubmission, 'id' | 'submitted_at' | 'status'>) => void;
   reviewHomework: (id: string, status: HomeworkStatus, feedback: string) => void;
-  addLead: (lead: Omit<Lead, 'id' | 'created_at'>) => void;
-  updateLeadStage: (id: string, stage: LeadStage) => void;
-  assignLeadCoach: (id: string, coachId: string | null, nextStage?: LeadStage) => void;
+  addLead: (lead: Omit<Lead, 'id' | 'created_at'>) => Promise<{ error: string | null }>;
+  updateLeadStage: (id: string, stage: LeadStage) => Promise<{ error: string | null }>;
+  assignLeadCoach: (
+    id: string,
+    coachId: string | null,
+    nextStage?: LeadStage,
+  ) => Promise<{ error: string | null }>;
   convertLeadToStudent: (
     leadId: string,
     studentData: Omit<Student, 'id' | 'student_code'>,
@@ -193,6 +198,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
   const [homeworkPuzzles, setHomeworkPuzzles] = useState<HomeworkPuzzle[]>([]);
   const [homeworkPuzzlesError, setHomeworkPuzzlesError] = useState<string | null>(null);
   const [leads, setLeads] = useState<Lead[]>(() => (isLiveMode ? [] : INITIAL_LEADS));
+  const [leadsError, setLeadsError] = useState<string | null>(null);
   const [puzzles, setPuzzles] = useState<Puzzle[]>(() => (isLiveMode ? [] : INITIAL_PUZZLES));
   const [completedPuzzleIds, setCompletedPuzzleIds] = useState<string[]>(() =>
     isLiveMode ? [] : ['puz-1'],
@@ -246,6 +252,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
       setPayments(INITIAL_PAYMENTS);
       setHomework(INITIAL_HOMEWORK);
       setLeads(INITIAL_LEADS);
+      setLeadsError(null);
       setPuzzles(INITIAL_PUZZLES);
       setCompletedPuzzleIds(['puz-1']);
       setCoachesError(null);
@@ -268,6 +275,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
       setHomeworkPuzzles([]);
       setHomeworkPuzzlesError(null);
       setLeads([]);
+      setLeadsError(null);
       setPuzzles([]);
       setCompletedPuzzleIds([]);
       setStudentsError(null);
@@ -353,7 +361,14 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         setHomeworkPuzzlesError(null);
         setHomeworkPuzzles((homeworkPuzzlesRes.data as HomeworkPuzzle[]) ?? []);
       }
-      setLeads((leadsRes.data as Lead[]) ?? []);
+      if (leadsRes.error) {
+        console.error('[Supabase] Failed to fetch leads:', leadsRes.error);
+        setLeadsError(leadsRes.error.message);
+        setLeads([]);
+      } else {
+        setLeadsError(null);
+        setLeads((leadsRes.data as Lead[]) ?? []);
+      }
       setPuzzles((puzzlesRes.data as Puzzle[]) ?? []);
     };
 
@@ -1279,60 +1294,112 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
     );
   };
 
-  const addLead = (lead: Omit<Lead, 'id' | 'created_at'>) => {
+  const addLead = async (
+    lead: Omit<Lead, 'id' | 'created_at'>,
+  ): Promise<{ error: string | null }> => {
     const cleanLead: Omit<Lead, 'id' | 'created_at'> = {
       ...lead,
+      parent_name: lead.parent_name.trim(),
+      student_name: lead.student_name.trim(),
+      phone: lead.phone.trim(),
       email: lead.email?.trim() || null,
+      country: lead.country?.trim() || 'India',
+      timezone: lead.timezone || 'Asia/Kolkata',
+      source: lead.source || 'Website',
+      stage: lead.stage || 'new_lead',
+      notes: lead.notes?.trim() || null,
       assigned_coach_id: lead.assigned_coach_id || null,
+      trial_date: lead.trial_date ?? null,
+      next_followup_at: lead.next_followup_at ?? null,
     };
 
     if (isLiveMode && supabase) {
-      void supabase
-        .from('leads')
-        .insert([
-          {
-            parent_name: cleanLead.parent_name,
-            student_name: cleanLead.student_name,
-            student_age: cleanLead.student_age ?? null,
-            phone: cleanLead.phone,
-            email: cleanLead.email,
-            country: cleanLead.country,
-            timezone: cleanLead.timezone,
-            source: cleanLead.source,
-            stage: cleanLead.stage,
-            notes: cleanLead.notes ?? null,
-            assigned_coach_id: cleanLead.assigned_coach_id,
-            trial_date: cleanLead.trial_date ?? null,
-            next_followup_at: cleanLead.next_followup_at ?? null,
-          },
-        ])
-        .select('*')
-        .single()
-        .then(({ data }) => {
-          if (data) {
-            setLeads((prev) => [data as Lead, ...prev]);
-          }
-        });
-      return;
+      const insertPayload = {
+        parent_name: cleanLead.parent_name,
+        student_name: cleanLead.student_name,
+        student_age: cleanLead.student_age ?? null,
+        phone: cleanLead.phone,
+        email: cleanLead.email,
+        country: cleanLead.country,
+        timezone: cleanLead.timezone,
+        source: cleanLead.source,
+        stage: cleanLead.stage,
+        notes: cleanLead.notes,
+        assigned_coach_id: cleanLead.assigned_coach_id,
+        trial_date: cleanLead.trial_date,
+        next_followup_at: cleanLead.next_followup_at,
+      };
+      try {
+        const { data, error } = await supabase
+          .from('leads')
+          .insert([insertPayload])
+          .select('*')
+          .single();
+        if (error) {
+          console.error('[Supabase] Failed to insert lead:', error, insertPayload);
+          const parts = [error.message];
+          if (error.details) parts.push(error.details);
+          if (error.hint) parts.push(`Hint: ${error.hint}`);
+          if (error.code) parts.push(`[${error.code}]`);
+          return { error: parts.join(' — ') };
+        }
+        if (data) {
+          setLeads((prev) => [data as Lead, ...prev.filter((l) => l.id !== (data as Lead).id)]);
+        }
+        setLeadsError(null);
+        return { error: null };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Unexpected error while saving lead.';
+        console.error('[Supabase] Unexpected error inserting lead:', err, insertPayload);
+        return { error: message };
+      }
     }
 
     setLeads((prev) => [{ ...cleanLead, id: uid('lead'), created_at: new Date().toISOString() }, ...prev]);
+    return { error: null };
   };
 
-  const updateLeadStage = (id: string, stage: LeadStage) => {
-    if (isLiveMode && supabase) {
-      void supabase.from('leads').update({ stage }).eq('id', id);
-    }
+  const updateLeadStage = async (
+    id: string,
+    stage: LeadStage,
+  ): Promise<{ error: string | null }> => {
+    const previous = leads.find((l) => l.id === id);
     setLeads((prev) => prev.map((l) => (l.id === id ? { ...l, stage } : l)));
+
+    if (isLiveMode && supabase) {
+      const { error } = await supabase.from('leads').update({ stage }).eq('id', id);
+      if (error) {
+        console.error('[Supabase] Failed to update lead stage:', error, { id, stage });
+        if (previous) {
+          setLeads((prev) => prev.map((l) => (l.id === id ? previous : l)));
+        }
+        return { error: error.message };
+      }
+    }
+    return { error: null };
   };
 
-  const assignLeadCoach = (id: string, coachId: string | null, nextStage?: LeadStage) => {
+  const assignLeadCoach = async (
+    id: string,
+    coachId: string | null,
+    nextStage?: LeadStage,
+  ): Promise<{ error: string | null }> => {
+    const previous = leads.find((l) => l.id === id);
     const patch: Partial<Lead> = { assigned_coach_id: coachId };
     if (nextStage) patch.stage = nextStage;
-    if (isLiveMode && supabase) {
-      void supabase.from('leads').update(patch).eq('id', id);
-    }
     setLeads((prev) => prev.map((l) => (l.id === id ? { ...l, ...patch } : l)));
+
+    if (isLiveMode && supabase) {
+      const { error } = await supabase.from('leads').update(patch).eq('id', id);
+      if (error) {
+        console.error('[Supabase] Failed to assign coach to lead:', error, { id, patch });
+        if (previous) {
+          setLeads((prev) => prev.map((l) => (l.id === id ? previous : l)));
+        }
+        return { error: error.message };
+      }
+    }
+    return { error: null };
   };
 
   const convertLeadToStudent = (
@@ -1730,6 +1797,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         homeworkPuzzles,
         homeworkPuzzlesError,
         leads,
+        leadsError,
         puzzles,
         completedPuzzleIds,
         settings,

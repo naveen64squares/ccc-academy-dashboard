@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Calendar,
   CheckCircle2,
   Globe2,
@@ -44,6 +45,7 @@ const COACH_REQUIRED_STAGES: LeadStage[] = ['quote_sent', 'followup_pending', 'e
 export function LeadsPage() {
   const {
     leads,
+    leadsError,
     coaches,
     feePlans,
     addLead,
@@ -66,7 +68,10 @@ export function LeadsPage() {
   } | null>(null);
   const [gateCoachId, setGateCoachId] = useState('');
   const [gateError, setGateError] = useState<string | null>(null);
+  const [addError, setAddError] = useState<string | null>(null);
+  const [isSavingLead, setIsSavingLead] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [errorToast, setErrorToast] = useState<string | null>(null);
 
   const [form, setForm] = useState({
     parent_name: '',
@@ -103,22 +108,54 @@ export function LeadsPage() {
     });
   }, [leads, search, sourceFilter]);
 
-  const handleAddSubmit = (e: React.FormEvent) => {
+  const handleAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    addLead({
-      parent_name: form.parent_name.trim(),
-      student_name: form.student_name.trim(),
+    const parentName = form.parent_name.trim();
+    const studentName = form.student_name.trim();
+    const phone = form.phone.trim();
+
+    if (!parentName || !studentName || !phone) {
+      setAddError('Please fill in Parent Name, Student Name, and Phone / WhatsApp.');
+      return;
+    }
+
+    let nextFollowupIso: string | null = null;
+    if (form.next_followup_at) {
+      const parsed = new Date(form.next_followup_at);
+      if (Number.isNaN(parsed.getTime())) {
+        setAddError('Please enter a valid Next Follow-Up date and time.');
+        return;
+      }
+      nextFollowupIso = parsed.toISOString();
+    }
+
+    setAddError(null);
+    setErrorToast(null);
+    setIsSavingLead(true);
+
+    const { error } = await addLead({
+      parent_name: parentName,
+      student_name: studentName,
       student_age: Number(form.student_age) || null,
-      phone: form.phone.trim(),
+      phone,
       email: form.email.trim() || null,
-      country: form.country,
+      country: form.country.trim() || 'India',
       timezone: form.timezone,
       source: form.source,
       stage: form.stage,
       assigned_coach_id: form.assigned_coach_id || null,
-      next_followup_at: form.next_followup_at ? new Date(form.next_followup_at).toISOString() : null,
+      next_followup_at: nextFollowupIso,
       notes: form.notes.trim() || null,
     });
+
+    setIsSavingLead(false);
+
+    if (error) {
+      setAddError(`Failed to save lead: ${error}`);
+      setErrorToast(`Failed to save lead: ${error}`);
+      return;
+    }
+
     setShowAdd(false);
     setForm((prev) => ({
       ...prev,
@@ -130,9 +167,11 @@ export function LeadsPage() {
       next_followup_at: '',
       notes: '',
     }));
+    setToast(`Added new lead for ${studentName}.`);
+    setTimeout(() => setToast(null), 4500);
   };
 
-  const requestStageChange = (leadId: string, targetStage: LeadStage) => {
+  const requestStageChange = async (leadId: string, targetStage: LeadStage) => {
     const lead = leads.find((l) => l.id === leadId);
     if (!lead) return;
 
@@ -143,7 +182,12 @@ export function LeadsPage() {
       return;
     }
 
-    updateLeadStage(leadId, targetStage);
+    setErrorToast(null);
+    const { error } = await updateLeadStage(leadId, targetStage);
+    if (error) {
+      setErrorToast(`Failed to update stage for ${lead.student_name}: ${error}`);
+      return;
+    }
     if (targetStage === 'enrolled' && !lead.converted_student_id) {
       setToast(
         `${lead.student_name} moved to Stage 8 (Enrolled). Click "Convert to Student" to add them to the roster.`,
@@ -152,7 +196,7 @@ export function LeadsPage() {
     }
   };
 
-  const handleConfirmCoachGate = (e: React.FormEvent) => {
+  const handleConfirmCoachGate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!pendingCoachGate) return;
     if (!gateCoachId) {
@@ -160,7 +204,17 @@ export function LeadsPage() {
       return;
     }
     const chosen = coaches.find((c) => c.id === gateCoachId);
-    assignLeadCoach(pendingCoachGate.lead.id, gateCoachId, pendingCoachGate.targetStage);
+    setErrorToast(null);
+    const { error } = await assignLeadCoach(
+      pendingCoachGate.lead.id,
+      gateCoachId,
+      pendingCoachGate.targetStage,
+    );
+    if (error) {
+      setGateError(`Failed to save coach assignment: ${error}`);
+      setErrorToast(`Failed to save coach assignment: ${error}`);
+      return;
+    }
     setToast(
       `Assigned ${chosen ? `${chosen.title} ${chosen.name}` : 'coach'} and moved ${pendingCoachGate.lead.student_name} to ${LEAD_STAGE_LABELS[pendingCoachGate.targetStage]}.`,
     );
@@ -259,7 +313,14 @@ export function LeadsPage() {
               Table
             </button>
           </div>
-          <button type="button" onClick={() => setShowAdd(true)} className="btn-gold">
+          <button
+            type="button"
+            onClick={() => {
+              setAddError(null);
+              setShowAdd(true);
+            }}
+            className="btn-gold"
+          >
             <Plus className="h-4 w-4" />
             Add Lead
           </button>
@@ -270,6 +331,16 @@ export function LeadsPage() {
         <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800">
           <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
           {toast}
+        </div>
+      )}
+
+      {(errorToast || leadsError) && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-800"
+        >
+          <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
+          <span>{errorToast ?? `Failed to load leads from Supabase: ${leadsError}`}</span>
         </div>
       )}
 
@@ -714,12 +785,25 @@ export function LeadsPage() {
       {/* Add Lead Modal */}
       <Modal
         open={showAdd}
-        onClose={() => setShowAdd(false)}
+        onClose={() => {
+          if (isSavingLead) return;
+          setAddError(null);
+          setShowAdd(false);
+        }}
         title="Add New Inquiry Lead"
         subtitle="Capture a prospective family into the 9-stage conversion pipeline."
         size="lg"
       >
         <form onSubmit={handleAddSubmit} className="grid gap-4 sm:grid-cols-2">
+          {addError && (
+            <div
+              role="alert"
+              className="sm:col-span-2 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800"
+            >
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
+              <span>{addError}</span>
+            </div>
+          )}
           <div>
             <label className="label-text">Parent Name</label>
             <input
@@ -844,11 +928,19 @@ export function LeadsPage() {
             />
           </div>
           <div className="sm:col-span-2 flex justify-end gap-2.5 pt-2 border-t border-slate-100">
-            <button type="button" onClick={() => setShowAdd(false)} className="btn-secondary">
+            <button
+              type="button"
+              disabled={isSavingLead}
+              onClick={() => {
+                setAddError(null);
+                setShowAdd(false);
+              }}
+              className="btn-secondary disabled:opacity-50"
+            >
               Cancel
             </button>
-            <button type="submit" className="btn-gold">
-              Create Lead
+            <button type="submit" disabled={isSavingLead} className="btn-gold disabled:opacity-60">
+              {isSavingLead ? 'Saving…' : 'Create Lead'}
             </button>
           </div>
         </form>
