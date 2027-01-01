@@ -1,7 +1,12 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
+import { App as CapApp } from '@capacitor/app';
+import { Browser } from '@capacitor/browser';
+import { Capacitor } from '@capacitor/core';
 import { DEMO_ADMIN_ACCOUNTS, DEMO_PROFILES } from '../data/mockData';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import type { Profile, UserRole } from '../types/database';
+
+const NATIVE_OAUTH_REDIRECT = 'com.coimbatorechesscentre.academy://login-callback';
 
 interface AuthContextValue {
   user: Profile | null;
@@ -166,14 +171,88 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const { data: listener } = client.auth.onAuthStateChange((event, session) => {
       if (!session?.user) {
         setUser(null);
-      } else if (event === 'SIGNED_IN') {
+      } else if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION' || event === 'TOKEN_REFRESHED') {
         void resolveSessionProfile(session.user);
       }
     });
 
+    // Listen for deep-link OAuth callbacks inside the Capacitor native app
+    let removeAppUrlListener: (() => void) | undefined;
+    if (Capacitor.isNativePlatform()) {
+      void CapApp.addListener('appUrlOpen', async ({ url }) => {
+        if (!url || !url.startsWith(NATIVE_OAUTH_REDIRECT)) return;
+
+        // Close the in-app Chrome Custom Tab / Safari View Controller
+        try {
+          await Browser.close();
+        } catch {
+          // Browser may already be closed
+        }
+
+        try {
+          const parsedUrl = new URL(url);
+          const hashString = parsedUrl.hash.startsWith('#') ? parsedUrl.hash.slice(1) : '';
+          const hashParams = new URLSearchParams(hashString);
+          const queryParams = parsedUrl.searchParams;
+
+          const oauthError =
+            queryParams.get('error_description') ||
+            hashParams.get('error_description') ||
+            queryParams.get('error') ||
+            hashParams.get('error');
+          if (oauthError) {
+            console.error('[OAuth] Native callback returned error:', oauthError);
+            return;
+          }
+
+          const code = queryParams.get('code');
+          if (code) {
+            // PKCE flow
+            const { data, error } = await client.auth.exchangeCodeForSession(code);
+            if (error) {
+              console.error('[OAuth] exchangeCodeForSession failed:', error);
+              return;
+            }
+            if (data.session?.user) {
+              await resolveSessionProfile(data.session.user);
+            }
+            return;
+          }
+
+          // Implicit flow fallback
+          const accessToken = hashParams.get('access_token') || queryParams.get('access_token');
+          const refreshToken = hashParams.get('refresh_token') || queryParams.get('refresh_token');
+          if (accessToken && refreshToken) {
+            const { data, error } = await client.auth.setSession({
+              access_token: accessToken,
+              refresh_token: refreshToken,
+            });
+            if (error) {
+              console.error('[OAuth] setSession failed:', error);
+              return;
+            }
+            if (data.session?.user) {
+              await resolveSessionProfile(data.session.user);
+            }
+          }
+        } catch (err) {
+          console.error('[OAuth] Failed to process native deep-link callback:', err);
+        }
+      }).then((handle) => {
+        if (mounted) {
+          removeAppUrlListener = () => {
+            void handle.remove();
+          };
+        } else {
+          void handle.remove();
+        }
+      });
+    }
+
     return () => {
       mounted = false;
       listener.subscription.unsubscribe();
+      removeAppUrlListener?.();
     };
   }, [isDemoMode]);
 
@@ -238,6 +317,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         demoNotice:
           'Google Sign-In activates automatically once Supabase Auth credentials are connected in .env.local. In Demo Mode, please sign in with email & password or use the Quick Role Switcher below.',
       };
+    }
+
+    if (Capacitor.isNativePlatform()) {
+      const { data, error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: NATIVE_OAUTH_REDIRECT,
+          skipBrowserRedirect: true,
+        },
+      });
+      if (error) {
+        return { error: error.message };
+      }
+      if (!data?.url) {
+        return { error: 'Could not start Google Sign-In. Please try again.' };
+      }
+      await Browser.open({ url: data.url });
+      return { error: null };
     }
 
     const { error } = await supabase.auth.signInWithOAuth({
