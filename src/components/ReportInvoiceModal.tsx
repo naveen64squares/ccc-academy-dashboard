@@ -88,7 +88,7 @@ export function ReportInvoiceModal({
 
   const [batchStartDate, setBatchStartDate] = useState('');
   const [packageSize, setPackageSize] = useState(8);
-  const [limitToPackage, setLimitToPackage] = useState(true);
+  const [limitToPackage, setLimitToPackage] = useState(false);
   const [loadingLogs, setLoadingLogs] = useState(false);
   const [logsError, setLogsError] = useState<string | null>(null);
   const [fetchedLogs, setFetchedLogs] = useState<AttendanceLog[]>([]);
@@ -119,7 +119,7 @@ export function ReportInvoiceModal({
 
     setBatchStartDate(student.batch_start_date ?? '');
     setPackageSize(pkg);
-    setLimitToPackage(true);
+    setLimitToPackage(false);
     setInvoiceNumber(generateInvoiceNumber(student));
     setIssueDate(todayStr);
     setDueDate(addDays(todayStr, 7));
@@ -438,11 +438,15 @@ export function ReportInvoiceModal({
               <CalendarDays className="h-3.5 w-3.5 text-gold-600" />
               Completed Class Dates ({effectiveLogs.length})
             </span>
-            {fetchedLogs.length > packageSize && limitToPackage && (
+            {fetchedLogs.length > packageSize && limitToPackage ? (
               <span className="text-[11px] text-amber-700 font-medium">
                 {fetchedLogs.length} total found · showing first {packageSize}
               </span>
-            )}
+            ) : effectiveLogs.length > 0 ? (
+              <span className="text-[11px] text-slate-600 font-medium">
+                {effectiveLogs.length} completed date{effectiveLogs.length === 1 ? '' : 's'} shown
+              </span>
+            ) : null}
           </div>
 
           {loadingLogs ? (
