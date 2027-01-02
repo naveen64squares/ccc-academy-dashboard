@@ -284,3 +284,16 @@ export interface PawnBatchPayment {
   created_at?: string;
   updated_at?: string;
 }
+
+export interface CoachPayout {
+  id: string;
+  coach_id: string;
+  month: string; // e.g. '2026-12'
+  amount_paid: number;
+  paid_date?: string | null;
+  payment_mode?: string | null;
+  notes?: string | null;
+  updated_by?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
