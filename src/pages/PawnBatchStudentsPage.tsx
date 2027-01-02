@@ -1090,6 +1090,7 @@ export function PawnBatchStudentsPage() {
                     stu.student_name,
                     stu.batch_label,
                     stu.parent_name,
+                    latestMonth,
                   );
                   const rowPayments = paymentLookup.get(stu.id);
                   const allPhones = getAllStudentPhones(stu);
