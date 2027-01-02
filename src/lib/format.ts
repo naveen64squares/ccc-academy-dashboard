@@ -162,13 +162,17 @@ export function sanitizeWhatsAppPhone(phone: string): string {
 export function buildWhatsAppReminderUrl(
   phone: string,
   studentName: string,
-  _balanceClasses: number,
+  balanceClasses: number,
   feePlan?: string,
   invoiceNumber?: string,
   _parentName?: string | null,
 ): string {
   const digits = sanitizeWhatsAppPhone(phone);
-  const message = buildRenewalReminderMessage(studentName, feePlan, invoiceNumber);
+  const statusLabel =
+    balanceClasses <= 0
+      ? `urgent renewal (${formatClassCount(balanceClasses)} classes remaining)`
+      : `pending renewal (${formatClassCount(balanceClasses)} ${balanceClasses === 1 ? 'class' : 'classes'} remaining)`;
+  const message = buildRenewalReminderMessage(studentName, feePlan, invoiceNumber, statusLabel);
   return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
 }
 

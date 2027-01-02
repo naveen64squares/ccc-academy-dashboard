@@ -782,6 +782,39 @@ function formatDotDate(isoDate: string): string {
   return `${day.padStart(2, '0')}.${month.padStart(2, '0')}.${year}`;
 }
 
+/**
+ * Strictly separate WhatsApp message template for the Report & Invoice modal ONLY.
+ * Does NOT reuse `buildRenewalReminderMessage` — never asks whether payment was already made
+ * or requests a transaction screenshot/details.
+ */
+function buildCompletionReportInvoiceMessage(params: {
+  studentName: string;
+  parentName?: string | null;
+  coachName: string;
+  packageSize: number;
+  completedCount: number;
+  datesList: string;
+  noteLine: string;
+  invoiceNumber: string;
+  feeLines: string;
+  dueDate: string;
+}): string {
+  const salutation = getParentSalutation(params.parentName);
+  return (
+    `Hi ${salutation},\n\n` +
+    `Hello from *Coimbatore Chess Centre*!\n\n` +
+    `Here is the *Class Completion Report* for *${params.studentName}* (Coach: ${params.coachName}):\n` +
+    `Package: *${params.packageSize} classes* (${params.completedCount} completed)\n\n` +
+    `*Completed Class Dates:*\n${params.datesList}\n\n` +
+    params.noteLine +
+    `*Renewal Invoice:* ${params.invoiceNumber}\n` +
+    params.feeLines +
+    `*Due Date:* ${formatDate(params.dueDate)}\n\n` +
+    `Both the payment invoice and the class report have been attached for your reference.\n\n` +
+    `Thank you!\nCoimbatore Chess Centre · coimbatorechesscentre.com`
+  );
+}
+
 export function buildCompletionWhatsAppUrl(params: {
   phone: string;
   studentName: string;
@@ -864,19 +897,18 @@ export function buildCompletionWhatsAppUrl(params: {
       `*Total Due:* ${params.currency} ${params.amount.toLocaleString('en-IN')}\n`
     : `*Amount Due:* ${params.currency} ${params.amount.toLocaleString('en-IN')}\n`;
 
-  const salutation = getParentSalutation(params.parentName);
-  const text =
-    `Hi ${salutation},\n\n` +
-    `Hello from *Coimbatore Chess Centre*!\n\n` +
-    `Here is the *Class Completion Report* for *${params.studentName}* (Coach: ${params.coachName}):\n` +
-    `Package: *${params.packageSize} classes* (${params.completedLogs.length} completed)\n\n` +
-    `*Completed Class Dates:*\n${datesList}\n\n` +
-    noteLine +
-    `*Renewal Invoice:* ${params.invoiceNumber}\n` +
-    feeLines +
-    `*Due Date:* ${formatDate(params.dueDate)}\n\n` +
-    `Please find the detailed Class Completion Report and Invoice PDFs attached. If the payment has already been made, kindly share the transaction screenshot here so we can update your account right away. If not, we kindly request you to make the payment directly to our account by today or tomorrow so upcoming classes continue smoothly.\n\n` +
-    `Thank you!\nCoimbatore Chess Centre · coimbatorechesscentre.com`;
+  const text = buildCompletionReportInvoiceMessage({
+    studentName: params.studentName,
+    parentName: params.parentName,
+    coachName: params.coachName,
+    packageSize: params.packageSize,
+    completedCount: params.completedLogs.length,
+    datesList,
+    noteLine,
+    invoiceNumber: params.invoiceNumber,
+    feeLines,
+    dueDate: params.dueDate,
+  });
 
   return `https://wa.me/${fullDigits}?text=${encodeURIComponent(text)}`;
 }
