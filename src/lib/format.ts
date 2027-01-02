@@ -96,6 +96,24 @@ export function formatClassCount(value: number | string | null | undefined): str
   return Number.isInteger(rounded) ? String(rounded) : String(Number(rounded.toFixed(2)));
 }
 
+/**
+ * Sorts coaches dynamically in strict alphabetical order (A–Z),
+ * stripping any leading "Coach " prefix so sorting is by actual first name.
+ */
+export function sortCoachesAlpha<
+  T extends { name?: string | null; full_name?: string | null; coach_name?: string | null },
+>(list: T[]): T[] {
+  const clean = (s?: string | null) =>
+    (s ?? '').replace(/^coach\s+/i, '').trim().toLowerCase();
+  return [...list].sort((a, b) =>
+    clean(a.name ?? a.full_name ?? a.coach_name).localeCompare(
+      clean(b.name ?? b.full_name ?? b.coach_name),
+      undefined,
+      { sensitivity: 'base' },
+    ),
+  );
+}
+
 export const ROLE_LABELS: Record<UserRole, string> = {
   master_admin: 'Master Admin',
   coach: 'Coach',
