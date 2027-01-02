@@ -353,7 +353,7 @@ export function buildPawnBatchReminderMessage(
   studentName: string,
   billingMonthRaw?: string | null,
   step: 1 | 2 = 1,
-  feeAmount?: string | number | null,
+  _feeAmount?: string | number | null,
 ): string {
   const { billingMonth, monthName } = resolveBillingMonthLabel(billingMonthRaw);
   const useFinalDayTemplate = step === 2 || new Date().getDate() === 7;
@@ -362,12 +362,7 @@ export function buildPawnBatchReminderMessage(
     return `Hi Sir/Mam, kind reminder from Coimbatore Chess Centre! Today (7th ${monthName}) is the last date for making the payment for ${studentName} for the month of ${billingMonth}. If you have already paid, kindly share the transaction details / screenshot so we can update our records. Thank you!`;
   }
 
-  const cleanFee =
-    feeAmount !== null && feeAmount !== undefined && String(feeAmount).trim() !== ''
-      ? String(feeAmount).trim()
-      : '';
-  const feePart = cleanFee ? ` (Fee: ${cleanFee})` : '';
-  return `Hi Sir/Mam, Namaste from Coimbatore Chess Centre! Hope ${studentName}'s classes are going well. Kindly make the payment for the month of ${billingMonth}${feePart}. The fee has to be paid on the 7th of ${monthName}. Thank you!`;
+  return `Hi Sir/Mam, Namaste from Coimbatore Chess Centre! Hope ${studentName}'s classes are going well and they are enjoying them. Just a friendly reminder to kindly make the payment for the month of ${billingMonth} before the 7th of ${monthName}. Thank you so much for your continued support!`;
 }
 
 export function buildPawnReminderWhatsAppUrl(
