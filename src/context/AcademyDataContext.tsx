@@ -530,7 +530,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         payload.fee_plan_id = payload.fee_plan_id || null;
       }
 
-      const { error } = await client
+      const { data: updatedStu, error } = await client
         .from('students')
         .update(payload)
         .eq('id', id)
@@ -539,6 +539,9 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
       if (error) {
         console.error('[Supabase] Failed to update student:', error, payload);
         return { error: `${error.message}${error.details ? ` (${error.details})` : ''}` };
+      }
+      if (updatedStu) {
+        setStudents((prev) => prev.map((s) => (s.id === id ? (updatedStu as Student) : s)));
       }
       await refreshStudents();
       return { error: null };
@@ -1083,7 +1086,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
 
     const client = supabase;
     if (isLiveMode && client) {
-      const { error } = await client
+      const { data: updatedLog, error } = await client
         .from('attendance_logs')
         .update({
           session_date: patch.session_date,
@@ -1097,18 +1100,41 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
           updated_by: actorId,
           updated_at: now,
         })
-        .eq('id', id);
+        .eq('id', id)
+        .select('*')
+        .single();
       if (error) {
         console.error('[Supabase] Failed to update attendance record:', error);
         return { error: error.message };
+      }
+
+      // Immediately update the exact row in local state so UI + payroll reflect the new coach_id
+      // even if a full table refetch hits pagination limits or a transient error.
+      if (updatedLog) {
+        setAttendance((prev) =>
+          prev.map((l) => (l.id === id ? (updatedLog as AttendanceLog) : l)),
+        );
       }
 
       const [attRes, stuRes] = await Promise.all([
         client.from('attendance_logs').select('*').order('session_date', { ascending: false }),
         client.from('students').select('*').order('created_at', { ascending: false }),
       ]);
-      if (attRes.data) setAttendance(attRes.data as AttendanceLog[]);
-      if (stuRes.data) setStudents(stuRes.data as Student[]);
+      if (attRes.error) {
+        console.warn('[Supabase] Refetch attendance_logs after update failed:', attRes.error);
+      } else if (attRes.data) {
+        const rows = attRes.data as AttendanceLog[];
+        setAttendance(
+          updatedLog && !rows.some((r) => r.id === id)
+            ? [updatedLog as AttendanceLog, ...rows]
+            : rows,
+        );
+      }
+      if (stuRes.error) {
+        console.warn('[Supabase] Refetch students after attendance update failed:', stuRes.error);
+      } else if (stuRes.data) {
+        setStudents(stuRes.data as Student[]);
+      }
       return { error: null };
     }
 
