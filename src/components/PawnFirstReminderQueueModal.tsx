@@ -12,11 +12,11 @@ import {
 import { Modal } from './Modal';
 import { StatusBadge } from './StatusBadge';
 import {
+  buildPawnBatchReminderMessage,
   buildPawnReminderWhatsAppUrl,
   getAllStudentPhones,
   type NormalizedPhoneEntry,
 } from '../lib/pawnBatchCsvParser';
-import { buildRenewalReminderMessage } from '../utils/whatsapp';
 import type { PawnBatchStudent } from '../types/database';
 
 interface ReminderRecipient {
@@ -131,7 +131,7 @@ export function PawnFirstReminderQueueModal({
       )
     : null;
   const messagePreview = currentItem
-    ? buildRenewalReminderMessage(currentItem.student.student_name, monthLabel)
+    ? buildPawnBatchReminderMessage(currentItem.student.student_name, monthLabel, step)
     : '';
 
   const handleOpenAndMarkSent = async () => {

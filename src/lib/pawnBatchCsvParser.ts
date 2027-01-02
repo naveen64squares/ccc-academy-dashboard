@@ -1,6 +1,5 @@
 import type { PawnBatchStatus } from '../types/database';
 import {
-  buildRenewalReminderMessage,
   getAllStudentPhones,
   getParentSalutation,
   type NormalizedPhoneEntry,
@@ -325,18 +324,65 @@ export function getNextMonthLabel(monthLabel: string): string {
   return `${FULL_MONTH_NAMES[monthIdx + 1]} ${year}`;
 }
 
+function resolveBillingMonthLabel(rawMonth?: string | null): {
+  billingMonth: string;
+  monthName: string;
+} {
+  const parsed = parseMonthHeader(rawMonth ?? undefined);
+  if (parsed) {
+    const monthIdx = parsed.sortKey % 100;
+    const monthName = FULL_MONTH_NAMES[monthIdx] ?? parsed.label.split(' ')[0];
+    return { billingMonth: parsed.label, monthName };
+  }
+  const now = new Date();
+  const monthName = FULL_MONTH_NAMES[now.getMonth()] ?? 'January';
+  return { billingMonth: `${monthName} ${now.getFullYear()}`, monthName };
+}
+
+/**
+ * Dedicated Pawn Batch ONLY WhatsApp reminder templates.
+ * Does NOT reuse `buildRenewalReminderMessage` (non-Pawn Batch students) or
+ * `buildCompletionReportInvoiceMessage` (Report & Invoice modal).
+ *
+ * - Step 1 (1st reminder / general billing month reminder): asks parent to pay
+ *   for the billing month on the 7th (omits Fee parentheses when no amount is provided).
+ * - Step 2 OR 7th of the month: final-day / last-date reminder asking for screenshot
+ *   if already paid.
+ */
+export function buildPawnBatchReminderMessage(
+  studentName: string,
+  billingMonthRaw?: string | null,
+  step: 1 | 2 = 1,
+  feeAmount?: string | number | null,
+): string {
+  const { billingMonth, monthName } = resolveBillingMonthLabel(billingMonthRaw);
+  const useFinalDayTemplate = step === 2 || new Date().getDate() === 7;
+
+  if (useFinalDayTemplate) {
+    return `Hi Sir/Mam, kind reminder from Coimbatore Chess Centre! Today (7th ${monthName}) is the last date for making the payment for ${studentName} for the month of ${billingMonth}. If you have already paid, kindly share the transaction details / screenshot so we can update our records. Thank you!`;
+  }
+
+  const cleanFee =
+    feeAmount !== null && feeAmount !== undefined && String(feeAmount).trim() !== ''
+      ? String(feeAmount).trim()
+      : '';
+  const feePart = cleanFee ? ` (Fee: ${cleanFee})` : '';
+  return `Hi Sir/Mam, Namaste from Coimbatore Chess Centre! Hope ${studentName}'s classes are going well. Kindly make the payment for the month of ${billingMonth}${feePart}. The fee has to be paid on the 7th of ${monthName}. Thank you!`;
+}
+
 export function buildPawnReminderWhatsAppUrl(
   phone: string | null | undefined,
   studentName: string,
   _parentName: string | null | undefined,
   monthYear: string,
-  _step: 1 | 2,
+  step: 1 | 2,
+  feeAmount?: string | number | null,
 ): string | null {
   const digits = String(phone ?? '').replace(/\D/g, '');
   if (digits.length < 7) return null;
   const normalizedDigits = digits.length === 10 ? `91${digits}` : digits;
 
-  const msg = buildRenewalReminderMessage(studentName, monthYear);
+  const msg = buildPawnBatchReminderMessage(studentName, monthYear, step, feeAmount);
   return `https://wa.me/${normalizedDigits}?text=${encodeURIComponent(msg)}`;
 }
 
@@ -368,11 +414,21 @@ export function buildPawnWhatsAppUrl(
   studentName: string,
   batchLabel?: string | null,
   _parentName?: string | null,
+  billingMonth?: string | null,
+  feeAmount?: string | number | null,
 ): string | null {
   const digits = String(phone ?? '').replace(/\D/g, '');
   if (digits.length < 7) return null;
   const normalizedDigits = digits.length === 10 ? `91${digits}` : digits;
-  const msg = buildRenewalReminderMessage(studentName, batchLabel);
+  const resolvedMonth =
+    billingMonth?.trim() ||
+    (parseMonthHeader(batchLabel ?? undefined) ? batchLabel : undefined);
+  const msg = buildPawnBatchReminderMessage(
+    studentName,
+    resolvedMonth,
+    new Date().getDate() === 7 ? 2 : 1,
+    feeAmount,
+  );
   return `https://wa.me/${normalizedDigits}?text=${encodeURIComponent(msg)}`;
 }
 
