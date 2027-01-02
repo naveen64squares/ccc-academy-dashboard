@@ -10,7 +10,7 @@ import {
   INITIAL_PUZZLES,
   INITIAL_STUDENTS,
 } from '../data/mockData';
-import { CURRENCY_TO_INR } from '../lib/format';
+import { CURRENCY_TO_INR, sortCoachesAlpha } from '../lib/format';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { useAuth } from './AuthContext';
 import type {
@@ -183,7 +183,9 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
   const isLiveMode = !isDemoMode && isSupabaseConfigured && Boolean(supabase);
 
   const [students, setStudents] = useState<Student[]>(() => (isLiveMode ? [] : INITIAL_STUDENTS));
-  const [coaches, setCoaches] = useState<Coach[]>(() => (isLiveMode ? [] : INITIAL_COACHES));
+  const [coaches, setCoaches] = useState<Coach[]>(() =>
+    isLiveMode ? [] : sortCoachesAlpha(INITIAL_COACHES),
+  );
   const [batches, setBatches] = useState<Batch[]>(() => (isLiveMode ? [] : INITIAL_BATCHES));
   const [feePlans, setFeePlans] = useState<FeePlan[]>(() => (isLiveMode ? [] : INITIAL_FEE_PLANS));
   const [attendance, setAttendance] = useState<AttendanceLog[]>(() =>
@@ -219,7 +221,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
   const refreshCoaches = useCallback(async () => {
     const client = supabase;
     if (!isLiveMode || !client) {
-      setCoaches(INITIAL_COACHES);
+      setCoaches(sortCoachesAlpha(INITIAL_COACHES));
       setCoachesError(null);
       return;
     }
@@ -238,14 +240,14 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
       setCoaches([]);
       return;
     }
-    setCoaches((data as Coach[]) ?? []);
+    setCoaches(sortCoachesAlpha((data as Coach[]) ?? []));
   }, [isLiveMode]);
 
   useEffect(() => {
     const client = supabase;
     if (!isLiveMode || !client) {
       setStudents(INITIAL_STUDENTS);
-      setCoaches(INITIAL_COACHES);
+      setCoaches(sortCoachesAlpha(INITIAL_COACHES));
       setBatches(INITIAL_BATCHES);
       setFeePlans(INITIAL_FEE_PLANS);
       setAttendance(INITIAL_ATTENDANCE);
@@ -324,7 +326,7 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
         setCoachesError(coachesRes.error.message);
         setCoaches([]);
       } else {
-        setCoaches((coachesRes.data as Coach[]) ?? []);
+        setCoaches(sortCoachesAlpha((coachesRes.data as Coach[]) ?? []));
       }
 
       setLoadingStudents(false);
@@ -594,7 +596,9 @@ export function AcademyDataProvider({ children }: { children: React.ReactNode })
       return { error: null };
     }
 
-    setCoaches((prev) => [{ ...coach, id: uid('coach'), created_at: new Date().toISOString() }, ...prev]);
+    setCoaches((prev) =>
+      sortCoachesAlpha([{ ...coach, id: uid('coach'), created_at: new Date().toISOString() }, ...prev]),
+    );
     return { error: null };
   };
 
