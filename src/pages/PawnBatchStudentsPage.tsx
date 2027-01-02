@@ -28,6 +28,7 @@ import {
   buildPawnReminderWhatsAppUrl,
   buildPawnWhatsAppUrl,
   classifyPawnPaymentStatus,
+  getAllStudentPhones,
   getNextMonthLabel,
   getPawnCellTone,
   parseMonthHeader,
@@ -108,8 +109,8 @@ function getSupabaseErrorMessage(err: unknown, fallback: string): string {
     }
     if (parts.length > 0) {
       return typeof obj.code === 'string' && obj.code
-        ? `[${obj.code}] ${parts.join(' Â· ')}`
-        : parts.join(' Â· ');
+        ? `[${obj.code}] ${parts.join(' · ')}`
+        : parts.join(' · ');
     }
   }
   if (typeof err === 'string' && err.trim()) return err.trim();
@@ -156,6 +157,8 @@ export function PawnBatchStudentsPage() {
   const [errorToast, setErrorToast] = useState<string | null>(null);
   const [showReminderQueue, setShowReminderQueue] = useState(false);
   const [queueMonth, setQueueMonth] = useState<string>('');
+  const [queueStep, setQueueStep] = useState<1 | 2>(1);
+  const [singleQueueStudentId, setSingleQueueStudentId] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const showSuccess = (msg: string) => {
@@ -339,10 +342,7 @@ export function PawnBatchStudentsPage() {
       activeStudentsAll.filter((s) => {
         const latestText = paymentLookup.get(s.id)?.get(monthLabel)?.payment_text ?? '';
         if (classifyPawnPaymentStatus(latestText) !== 'unpaid') return false;
-        const phone = s.phone || s.alt_phone_1 || s.alt_phone_2 || '';
-        return Boolean(
-          buildPawnReminderWhatsAppUrl(phone, s.student_name, s.parent_name, monthLabel, 1),
-        );
+        return getAllStudentPhones(s).length > 0;
       }),
     [activeStudentsAll, paymentLookup],
   );
@@ -352,10 +352,23 @@ export function PawnBatchStudentsPage() {
     [getPendingFirstRemindersForMonth, latestMonth],
   );
 
+  const pendingFirstReminderNumbersCount = useMemo(
+    () => pendingFirstRemindersLatest.reduce((sum, s) => sum + getAllStudentPhones(s).length, 0),
+    [pendingFirstRemindersLatest],
+  );
+
   const pendingFirstRemindersForQueue = useMemo(
     () => getPendingFirstRemindersForMonth(effectiveQueueMonth),
     [getPendingFirstRemindersForMonth, effectiveQueueMonth],
   );
+
+  const activeQueueStudents = useMemo(() => {
+    if (singleQueueStudentId) {
+      const stu = students.find((s) => s.id === singleQueueStudentId);
+      return stu ? [stu] : [];
+    }
+    return pendingFirstRemindersForQueue;
+  }, [singleQueueStudentId, students, pendingFirstRemindersForQueue]);
 
   const batchOptions = useMemo(
     () => sortBatchLabels(students.map((s) => s.batch_label ?? '').filter(Boolean)),
@@ -683,11 +696,13 @@ export function PawnBatchStudentsPage() {
   const handleMarkQueueReminderSent = async (
     stu: PawnBatchStudent,
     monthLabel: string,
+    step: 1 | 2 = 1,
   ): Promise<{ ok: boolean }> => {
     ensureMonthColumn(monthLabel);
-    const ok = await savePaymentCell(stu.id, monthLabel, 'Reminder sent');
+    const nextText = step === 2 ? '2nd Reminder sent' : 'Reminder sent';
+    const ok = await savePaymentCell(stu.id, monthLabel, nextText);
     if (ok) {
-      showSuccess(`1st Reminder sent to ${stu.student_name} (${monthLabel}).`);
+      showSuccess(`${step === 2 ? '2nd' : '1st'} Reminder sent to ${stu.student_name} (${monthLabel}).`);
     }
     return { ok };
   };
@@ -701,8 +716,21 @@ export function PawnBatchStudentsPage() {
   };
 
   const handleInlineReminder = async (stu: PawnBatchStudent, step: 1 | 2) => {
+    const phones = getAllStudentPhones(stu);
+    if (phones.length === 0) return;
+
+    // If student has multiple phone numbers (primary + alt), open the sequential queue modal
+    // so each wa.me link opens on its own click without popup blockers.
+    if (phones.length > 1) {
+      setQueueMonth(latestMonth);
+      setQueueStep(step);
+      setSingleQueueStudentId(stu.id);
+      setShowReminderQueue(true);
+      return;
+    }
+
     const waReminderUrl = buildPawnReminderWhatsAppUrl(
-      stu.phone,
+      phones[0].display,
       stu.student_name,
       stu.parent_name,
       latestMonth,
@@ -741,7 +769,7 @@ export function PawnBatchStudentsPage() {
         <div>
           <h2 className="text-xl font-bold text-navy-900">Pawn Batch Students</h2>
           <p className="text-sm text-slate-500">
-            Group of 8 monthly-billing ledger Â· Kept strictly separate from main Students, Batches &amp; Attendance.
+            Group of 8 monthly-billing ledger · Kept strictly separate from main Students, Batches &amp; Attendance.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
@@ -896,7 +924,7 @@ export function PawnBatchStudentsPage() {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search student, parent, phone, or locationâ€¦"
+              placeholder="Search student, parent, phone, or location…"
               className="input-field pl-9 py-2 text-xs"
             />
           </div>
@@ -925,7 +953,7 @@ export function PawnBatchStudentsPage() {
             title={`Filtering by ${latestMonth}`}
           >
             <option value="all">
-              All Statuses Â· {latestMonth} ({tabStudents.length})
+              All Statuses · {latestMonth} ({tabStudents.length})
             </option>
             {(Object.keys(PAWN_PAYMENT_STATUS_META) as PawnPaymentStatusCategory[]).map((key) => (
               <option key={key} value={key}>
@@ -948,6 +976,8 @@ export function PawnBatchStudentsPage() {
           <button
             type="button"
             onClick={() => {
+              setSingleQueueStudentId(null);
+              setQueueStep(1);
               setQueueMonth(latestMonth);
               setShowReminderQueue(true);
             }}
@@ -956,10 +986,12 @@ export function PawnBatchStudentsPage() {
                 ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                 : 'border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
             }`}
-            title={`Open 1st Reminder Queue for ${latestMonth}`}
+            title={`Open 1st Reminder Queue for ${latestMonth} (primary + all alternate numbers)`}
           >
             <MessageCircle className="h-3.5 w-3.5" />
-            Send 1st Reminder ({pendingFirstRemindersLatest.length} pending)
+            {pendingFirstRemindersLatest.length > 0
+              ? `Send 1st Reminder (${pendingFirstRemindersLatest.length} ${pendingFirstRemindersLatest.length === 1 ? 'student' : 'students'} · ${pendingFirstReminderNumbersCount} ${pendingFirstReminderNumbersCount === 1 ? 'number' : 'numbers'})`
+              : 'Send 1st Reminder (0 pending)'}
           </button>
         </div>
 
@@ -972,7 +1004,7 @@ export function PawnBatchStudentsPage() {
             {paymentStatusFilter !== 'all' && (
               <>
                 {' '}
-                Â· {latestMonth}:{' '}
+                · {latestMonth}:{' '}
                 <strong className="text-navy-900">
                   {PAWN_PAYMENT_STATUS_META[paymentStatusFilter].filterLabel}
                 </strong>
@@ -999,7 +1031,7 @@ export function PawnBatchStudentsPage() {
       {loading ? (
         <div className="card py-16 text-center text-sm text-slate-500">
           <Loader2 className="mx-auto mb-2 h-6 w-6 animate-spin text-gold-600" />
-          Loading Pawn Batch payment ledgerâ€¦
+          Loading Pawn Batch payment ledger…
         </div>
       ) : filteredStudents.length === 0 ? (
         <EmptyState
@@ -1060,6 +1092,7 @@ export function PawnBatchStudentsPage() {
                     stu.parent_name,
                   );
                   const rowPayments = paymentLookup.get(stu.id);
+                  const allPhones = getAllStudentPhones(stu);
                   const altPhones = [stu.alt_phone_1, stu.alt_phone_2].filter(Boolean);
                   const latestText = rowPayments?.get(latestMonth)?.payment_text ?? '';
                   const latestCategory = classifyPawnPaymentStatus(latestText);
@@ -1069,15 +1102,7 @@ export function PawnBatchStudentsPage() {
                   const showInlineReminder =
                     stu.status === 'active' &&
                     latestCategory === 'unpaid' &&
-                    Boolean(
-                      buildPawnReminderWhatsAppUrl(
-                        stu.phone,
-                        stu.student_name,
-                        stu.parent_name,
-                        latestMonth,
-                        defaultReminderStep,
-                      ),
-                    );
+                    allPhones.length > 0;
                   const latestCellKey = `${stu.id}||${latestMonth}`;
                   const isReminderSaving = savingCellKey === latestCellKey;
 
@@ -1097,24 +1122,24 @@ export function PawnBatchStudentsPage() {
                         </button>
                       </td>
                       <td className="px-3 py-2 border-r border-slate-200 text-slate-600 whitespace-nowrap">
-                        {stu.parent_name || 'â€”'}
+                        {stu.parent_name || '—'}
                       </td>
                       <td className="px-3 py-2 border-r border-slate-200 text-slate-600 whitespace-nowrap">
-                        {stu.location || 'â€”'}
+                        {stu.location || '—'}
                       </td>
                       <td className="px-3 py-2 border-r border-slate-200 whitespace-nowrap">
                         {stu.batch_label ? (
                           <StatusBadge label={stu.batch_label} tone="slate" />
                         ) : (
-                          <span className="text-slate-400">â€”</span>
+                          <span className="text-slate-400">—</span>
                         )}
                       </td>
                       <td className="px-2.5 py-2 border-r border-slate-200 text-center text-slate-700 font-medium whitespace-nowrap">
-                        {stu.cutoff_date || 'â€”'}
+                        {stu.cutoff_date || '—'}
                       </td>
                       <td className="px-3 py-2 border-r border-slate-200 whitespace-nowrap">
                         <div className="flex items-center gap-1.5">
-                          <span className="text-navy-900 font-medium">{stu.phone || 'â€”'}</span>
+                          <span className="text-navy-900 font-medium">{stu.phone || '—'}</span>
                           {firstReminderSent ? (
                             <>
                               <span
@@ -1129,11 +1154,15 @@ export function PawnBatchStudentsPage() {
                                   type="button"
                                   disabled={isReminderSaving}
                                   onClick={() => void handleInlineReminder(stu, 2)}
-                                  title={`Send 2nd Reminder for ${latestMonth} & mark "2nd Reminder sent"`}
+                                  title={
+                                    allPhones.length > 1
+                                      ? `Send 2nd Reminder to all ${allPhones.length} numbers for ${latestMonth}`
+                                      : `Send 2nd Reminder for ${latestMonth} & mark "2nd Reminder sent"`
+                                  }
                                   className="inline-flex items-center gap-0.5 rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-rose-700 transition-colors disabled:opacity-50"
                                 >
                                   <MessageCircle className="h-2.5 w-2.5" />
-                                  2nd WA
+                                  2nd WA{allPhones.length > 1 ? ` ×${allPhones.length}` : ''}
                                 </button>
                               )}
                             </>
@@ -1159,6 +1188,7 @@ export function PawnBatchStudentsPage() {
                                 <MessageCircle className="h-2.5 w-2.5" />
                               )}
                               {defaultReminderStep === 1 ? '1st WA' : '2nd WA'}
+                              {allPhones.length > 1 ? ` ×${allPhones.length}` : ''}
                             </button>
                           ) : (
                             waUrl && (
@@ -1270,7 +1300,7 @@ export function PawnBatchStudentsPage() {
                             className={`relative cursor-pointer px-2.5 py-2 border-r border-slate-200 text-[11px] text-center whitespace-nowrap transition-colors ${getPawnCellTone(rawText)}`}
                           >
                             <span className="block truncate max-w-[140px]">
-                              {rawText || 'â€”'}
+                              {rawText || '—'}
                             </span>
                             {isSaving && (
                               <Loader2 className="absolute right-1 top-1 h-2.5 w-2.5 animate-spin text-navy-600" />
@@ -1292,7 +1322,7 @@ export function PawnBatchStudentsPage() {
               Showing <strong>{filteredStudents.length}</strong> of{' '}
               <strong>{tabStudents.length}</strong>{' '}
               {activeTab === 'active' ? 'active' : 'inactive'} student
-              {tabStudents.length === 1 ? '' : 's'} Â·{' '}
+              {tabStudents.length === 1 ? '' : 's'} ·{' '}
               <strong>{visibleMonths.length}</strong> of {allMonthsSorted.length} months
             </span>
             <div className="flex flex-wrap items-center gap-3 text-[10px]">
@@ -1440,7 +1470,7 @@ export function PawnBatchStudentsPage() {
               Cancel
             </button>
             <button type="submit" disabled={savingStudent} className="btn-gold">
-              {savingStudent ? 'Savingâ€¦' : editingStudent ? 'Save Changes' : 'Add Student'}
+              {savingStudent ? 'Saving…' : editingStudent ? 'Save Changes' : 'Add Student'}
             </button>
           </div>
         </form>
@@ -1492,14 +1522,20 @@ export function PawnBatchStudentsPage() {
         onEnsureMonth={ensureMonthColumn}
       />
 
-      {/* 1st Reminder Queue Modal */}
+      {/* 1st / 2nd Reminder Queue Modal (supports all students or single multi-number student) */}
       <PawnFirstReminderQueueModal
         open={showReminderQueue}
         monthLabel={effectiveQueueMonth}
         monthOptions={reminderQueueMonthOptions}
         onChangeMonth={setQueueMonth}
-        pendingStudents={pendingFirstRemindersForQueue}
-        onClose={() => setShowReminderQueue(false)}
+        pendingStudents={activeQueueStudents}
+        step={queueStep}
+        singleStudentMode={Boolean(singleQueueStudentId)}
+        onClose={() => {
+          setShowReminderQueue(false);
+          setSingleQueueStudentId(null);
+          setQueueStep(1);
+        }}
         onMarkSent={handleMarkQueueReminderSent}
       />
 

@@ -1,7 +1,12 @@
 import type { PawnBatchStatus } from '../types/database';
-import { buildRenewalReminderMessage, getParentSalutation } from '../utils/whatsapp';
+import {
+  buildRenewalReminderMessage,
+  getAllStudentPhones,
+  getParentSalutation,
+  type NormalizedPhoneEntry,
+} from '../utils/whatsapp';
 
-export { getParentSalutation };
+export { getAllStudentPhones, getParentSalutation, type NormalizedPhoneEntry };
 
 export interface ParsedPawnPaymentCell {
   month_label: string;
