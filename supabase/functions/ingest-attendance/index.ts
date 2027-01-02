@@ -37,6 +37,7 @@ interface IngestPayload {
   status?: string;
   deduct_class?: boolean;
   date_order?: 'MDY' | 'DMY';
+  coach_override?: boolean;
 }
 
 interface CoachRow {
@@ -189,6 +190,43 @@ function normalizeStatus(raw: string | undefined): AttendanceStatus {
   return 'present';
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Detects an unambiguous coach name embedded directly inside a student/batch name
+ * (e.g., "Pawn 1 batch - Subashree" -> Coach Subashree).
+ */
+function resolveCoachFromStudentName(
+  rawStudentName: string,
+  fullStudentName: string,
+  coaches: CoachRow[],
+): CoachRow | undefined {
+  const haystack = normalizeText(`${rawStudentName} ${fullStudentName}`);
+  if (!haystack) return undefined;
+
+  const matches = coaches.filter((c) => {
+    const cleaned = normalizeText(cleanCoachName(c.name));
+    if (cleaned.length < 3) return false;
+    const regex = new RegExp(`(^|[^a-z0-9])${escapeRegExp(cleaned)}([^a-z0-9]|$)`, 'i');
+    return regex.test(haystack);
+  });
+
+  if (matches.length === 1) return matches[0];
+  if (matches.length > 1) return undefined;
+
+  // Fallback: match unique coach first name (length >= 4) when DB stores full name like "Subashree S"
+  const firstNameMatches = coaches.filter((c) => {
+    const first = normalizeText(cleanCoachName(c.name)).split(' ')[0] ?? '';
+    if (first.length < 4) return false;
+    const regex = new RegExp(`(^|[^a-z0-9])${escapeRegExp(first)}([^a-z0-9]|$)`, 'i');
+    return regex.test(haystack);
+  });
+
+  return firstNameMatches.length === 1 ? firstNameMatches[0] : undefined;
+}
+
 function suggestCloseNames(target: string, pool: string[]): string[] {
   const needle = normalizeText(target);
   if (!needle) return [];
@@ -333,15 +371,28 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // 3. Dynamically resolve coach from coach_email OR coach_name (never hardcoded!)
+    // 3. Dynamically resolve coach (never hardcoded!)
+    //    Priority:
+    //      1) Unambiguous coach name embedded in student/batch name (e.g. "Pawn 1 batch - Subashree"),
+    //         unless payload explicitly passes coach_override: true.
+    //      2) Incoming coach_email / coach_name from webhook payload.
+    //      3) Student's assigned_coach_id in public.students.
     const rawCoachEmail = normalizeText(body.coach_email);
     const rawCoachName = String(body.coach_name ?? body.coach ?? '').trim();
     const cleanedCoach = cleanCoachName(rawCoachName);
     const normCoach = normalizeText(cleanedCoach);
 
+    const coachFromStudentName = resolveCoachFromStudentName(
+      rawStudentName,
+      matchedStudent.full_name,
+      coaches,
+    );
+
     let matchedCoach: CoachRow | undefined;
 
-    if (rawCoachEmail) {
+    if (!body.coach_override && coachFromStudentName) {
+      matchedCoach = coachFromStudentName;
+    } else if (rawCoachEmail) {
       matchedCoach = coaches.find((c) => normalizeText(c.email) === rawCoachEmail);
       if (!matchedCoach) {
         // Fallback: match via public.profiles email -> coaches.profile_id
