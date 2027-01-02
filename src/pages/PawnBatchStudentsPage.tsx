@@ -319,12 +319,15 @@ export function PawnBatchStudentsPage() {
     });
   };
 
+  const compareByStudentName = (a: PawnBatchStudent, b: PawnBatchStudent) =>
+    a.student_name.trim().localeCompare(b.student_name.trim(), undefined, { sensitivity: 'base' });
+
   const activeStudentsAll = useMemo(
-    () => students.filter((s) => s.status === 'active'),
+    () => students.filter((s) => s.status === 'active').sort(compareByStudentName),
     [students],
   );
   const inactiveStudentsAll = useMemo(
-    () => students.filter((s) => s.status === 'inactive'),
+    () => students.filter((s) => s.status === 'inactive').sort(compareByStudentName),
     [students],
   );
 
@@ -339,11 +342,13 @@ export function PawnBatchStudentsPage() {
 
   const getPendingFirstRemindersForMonth = useCallback(
     (monthLabel: string) =>
-      activeStudentsAll.filter((s) => {
-        const latestText = paymentLookup.get(s.id)?.get(monthLabel)?.payment_text ?? '';
-        if (classifyPawnPaymentStatus(latestText) !== 'unpaid') return false;
-        return getAllStudentPhones(s).length > 0;
-      }),
+      activeStudentsAll
+        .filter((s) => {
+          const latestText = paymentLookup.get(s.id)?.get(monthLabel)?.payment_text ?? '';
+          if (classifyPawnPaymentStatus(latestText) !== 'unpaid') return false;
+          return getAllStudentPhones(s).length > 0;
+        })
+        .sort(compareByStudentName),
     [activeStudentsAll, paymentLookup],
   );
 
@@ -394,23 +399,25 @@ export function PawnBatchStudentsPage() {
 
   const filteredStudents = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return tabStudents.filter((s) => {
-      if (batchFilter !== 'all' && (s.batch_label ?? '').trim() !== batchFilter) return false;
-      if (paymentStatusFilter !== 'all') {
-        const latestText = paymentLookup.get(s.id)?.get(latestMonth)?.payment_text;
-        if (classifyPawnPaymentStatus(latestText) !== paymentStatusFilter) return false;
-      }
-      if (!q) return true;
-      return (
-        s.student_name.toLowerCase().includes(q) ||
-        (s.parent_name ?? '').toLowerCase().includes(q) ||
-        (s.location ?? '').toLowerCase().includes(q) ||
-        (s.batch_label ?? '').toLowerCase().includes(q) ||
-        (s.phone ?? '').toLowerCase().includes(q) ||
-        (s.alt_phone_1 ?? '').toLowerCase().includes(q) ||
-        (s.alt_phone_2 ?? '').toLowerCase().includes(q)
-      );
-    });
+    return tabStudents
+      .filter((s) => {
+        if (batchFilter !== 'all' && (s.batch_label ?? '').trim() !== batchFilter) return false;
+        if (paymentStatusFilter !== 'all') {
+          const latestText = paymentLookup.get(s.id)?.get(latestMonth)?.payment_text;
+          if (classifyPawnPaymentStatus(latestText) !== paymentStatusFilter) return false;
+        }
+        if (!q) return true;
+        return (
+          s.student_name.toLowerCase().includes(q) ||
+          (s.parent_name ?? '').toLowerCase().includes(q) ||
+          (s.location ?? '').toLowerCase().includes(q) ||
+          (s.batch_label ?? '').toLowerCase().includes(q) ||
+          (s.phone ?? '').toLowerCase().includes(q) ||
+          (s.alt_phone_1 ?? '').toLowerCase().includes(q) ||
+          (s.alt_phone_2 ?? '').toLowerCase().includes(q)
+        );
+      })
+      .sort(compareByStudentName);
   }, [tabStudents, search, batchFilter, paymentStatusFilter, paymentLookup, latestMonth]);
 
   const selectedStudent = useMemo(
