@@ -912,3 +912,282 @@ export function buildCompletionWhatsAppUrl(params: {
 
   return `https://wa.me/${fullDigits}?text=${encodeURIComponent(text)}`;
 }
+
+export interface CoachPayrollPdfRow {
+  coachName: string;
+  status: string;
+  rateModel: string;
+  present: number;
+  absent: number;
+  rescheduled: number;
+  holiday: number;
+  earned: number;
+  paid: number;
+  pending: number;
+  paidDateAndNotes: string;
+}
+
+export interface CoachPayrollPdfParams {
+  monthLabel: string; // e.g. "December 2026"
+  rows: CoachPayrollPdfRow[];
+}
+
+function formatRs(amount: number): string {
+  const safe = Number.isFinite(amount) ? amount : 0;
+  const formatted = safe.toLocaleString('en-IN', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  });
+  return `Rs. ${formatted}`;
+}
+
+/**
+ * Exports the monthly Coach Payroll summary to a clean landscape A4 PDF.
+ * Uses "Rs." instead of "₹" so jsPDF's built-in Helvetica font never renders broken glyphs.
+ */
+export function downloadCoachPayrollPdf(params: CoachPayrollPdfParams): string {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+  const pageW = doc.internal.pageSize.getWidth(); // ~841.89
+  const pageH = doc.internal.pageSize.getHeight(); // ~595.28
+  const marginX = 32;
+  const contentW = pageW - marginX * 2;
+  const generatedOn = new Date().toISOString().slice(0, 10);
+
+  // Totals
+  const totalActiveCoaches = params.rows.filter((r) => r.status === 'Active').length;
+  const totalPresent = params.rows.reduce((s, r) => s + r.present, 0);
+  const totalAbsent = params.rows.reduce((s, r) => s + r.absent, 0);
+  const totalRescheduled = params.rows.reduce((s, r) => s + r.rescheduled, 0);
+  const totalHoliday = params.rows.reduce((s, r) => s + r.holiday, 0);
+  const totalEarned = params.rows.reduce((s, r) => s + r.earned, 0);
+  const totalPaid = params.rows.reduce((s, r) => s + r.paid, 0);
+  const totalPending = params.rows.reduce((s, r) => s + r.pending, 0);
+
+  // Top Header Band
+  const drawHeader = () => {
+    doc.setFillColor(...NAVY);
+    doc.rect(0, 0, pageW, 64, 'F');
+    doc.setFillColor(...GOLD);
+    doc.rect(0, 64, pageW, 3, 'F');
+
+    doc.setTextColor(...WHITE);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(16);
+    doc.text('Coimbatore Chess Centre', marginX, 28);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+    doc.setTextColor(226, 232, 240);
+    doc.text(`Coach Payroll Summary — ${params.monthLabel}`, marginX, 46);
+
+    doc.setFontSize(9);
+    doc.text(`Generated: ${formatDate(generatedOn)}`, pageW - marginX, 46, { align: 'right' });
+  };
+
+  drawHeader();
+
+  // Summary KPI Strip
+  let y = 84;
+  const kpiCards = [
+    { label: 'ACTIVE COACHES', value: String(totalActiveCoaches), color: NAVY },
+    { label: 'PRESENT SESSIONS', value: String(totalPresent), color: EMERALD_700 },
+    { label: 'TOTAL EARNED', value: formatRs(totalEarned), color: GOLD },
+    { label: 'TOTAL PAID', value: formatRs(totalPaid), color: EMERALD_700 },
+    { label: 'TOTAL PENDING', value: formatRs(totalPending), color: NAVY },
+  ];
+  const gap = 8;
+  const cardW = (contentW - gap * (kpiCards.length - 1)) / kpiCards.length;
+  const cardH = 44;
+
+  kpiCards.forEach((card, idx) => {
+    const cx = marginX + idx * (cardW + gap);
+    doc.setFillColor(...SLATE_50);
+    doc.setDrawColor(...SLATE_200);
+    doc.roundedRect(cx, y, cardW, cardH, 4, 4, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7);
+    doc.setTextColor(...SLATE_500);
+    doc.text(card.label, cx + 10, y + 15);
+
+    doc.setFontSize(12);
+    doc.setTextColor(...card.color);
+    doc.text(card.value, cx + 10, y + 34);
+  });
+
+  y += cardH + 16;
+
+  // Table Columns (sum == contentW = 777.89 pt)
+  const cols: Array<{
+    label: string;
+    width: number;
+    align: 'left' | 'center' | 'right';
+  }> = [
+    { label: 'Coach Name', width: 112, align: 'left' },
+    { label: 'Status', width: 46, align: 'center' },
+    { label: 'Rate Model / Priced', width: 108, align: 'left' },
+    { label: 'Pres.', width: 34, align: 'center' },
+    { label: 'Abs.', width: 32, align: 'center' },
+    { label: 'Resch.', width: 38, align: 'center' },
+    { label: 'Hol.', width: 30, align: 'center' },
+    { label: 'Earned (Rs.)', width: 76, align: 'right' },
+    { label: 'Paid (Rs.)', width: 72, align: 'right' },
+    { label: 'Pending (Rs.)', width: 78, align: 'right' },
+    { label: 'Paid Date / Notes', width: contentW - 626, align: 'left' },
+  ];
+
+  const drawTableHeader = (topY: number) => {
+    doc.setFillColor(...NAVY);
+    doc.rect(marginX, topY, contentW, 24, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(...WHITE);
+    let x = marginX;
+    for (const col of cols) {
+      const textX =
+        col.align === 'right'
+          ? x + col.width - 5
+          : col.align === 'center'
+            ? x + col.width / 2
+            : x + 5;
+      doc.text(col.label, textX, topY + 15, { align: col.align });
+      x += col.width;
+    }
+    return topY + 24;
+  };
+
+  y = drawTableHeader(y);
+
+  doc.setFontSize(7.5);
+  const bottomLimit = pageH - 42;
+
+  params.rows.forEach((row, rIdx) => {
+    const wrappedName = doc.splitTextToSize(row.coachName || '—', cols[0].width - 10) as string[];
+    const wrappedRate = doc.splitTextToSize(row.rateModel || '—', cols[2].width - 10) as string[];
+    const wrappedNotes = doc.splitTextToSize(
+      row.paidDateAndNotes || '—',
+      cols[10].width - 10,
+    ) as string[];
+    const lineCount = Math.max(wrappedName.length, wrappedRate.length, wrappedNotes.length, 1);
+    const rowH = Math.max(22, lineCount * 10 + 10);
+
+    if (y + rowH > bottomLimit) {
+      doc.addPage();
+      drawHeader();
+      y = drawTableHeader(84);
+      doc.setFontSize(7.5);
+    }
+
+    if (rIdx % 2 === 1) {
+      doc.setFillColor(...SLATE_50);
+      doc.rect(marginX, y, contentW, rowH, 'F');
+    }
+    doc.setDrawColor(...SLATE_200);
+    doc.line(marginX, y + rowH, marginX + contentW, y + rowH);
+
+    const cellValues: Array<string | string[]> = [
+      wrappedName,
+      row.status,
+      wrappedRate,
+      String(row.present),
+      String(row.absent),
+      String(row.rescheduled),
+      String(row.holiday),
+      formatRs(row.earned),
+      formatRs(row.paid),
+      formatRs(row.pending),
+      wrappedNotes,
+    ];
+
+    let x = marginX;
+    cols.forEach((col, cIdx) => {
+      const val = cellValues[cIdx];
+      const textX =
+        col.align === 'right'
+          ? x + col.width - 5
+          : col.align === 'center'
+            ? x + col.width / 2
+            : x + 5;
+      if (cIdx === 0 || cIdx === 7 || cIdx === 9) {
+        doc.setFont('helvetica', 'bold');
+      } else {
+        doc.setFont('helvetica', 'normal');
+      }
+      if (cIdx === 8 && row.paid > 0) {
+        doc.setTextColor(...EMERALD_700);
+      } else if (cIdx === 9 && row.pending > 0) {
+        doc.setTextColor(...GOLD);
+      } else if (cIdx === 0) {
+        doc.setTextColor(...NAVY);
+      } else {
+        doc.setTextColor(...SLATE_700);
+      }
+      doc.text(val, textX, y + 13, { align: col.align });
+      x += col.width;
+    });
+
+    y += rowH;
+  });
+
+  // Totals Footer Row
+  if (y + 26 > bottomLimit) {
+    doc.addPage();
+    drawHeader();
+    y = drawTableHeader(84);
+  }
+  doc.setFillColor(241, 245, 249);
+  doc.setDrawColor(...NAVY);
+  doc.rect(marginX, y, contentW, 24, 'F');
+  doc.line(marginX, y, marginX + contentW, y);
+
+  const totalsRow = [
+    `TOTAL (${params.rows.length} coaches)`,
+    '',
+    '',
+    String(totalPresent),
+    String(totalAbsent),
+    String(totalRescheduled),
+    String(totalHoliday),
+    formatRs(totalEarned),
+    formatRs(totalPaid),
+    formatRs(totalPending),
+    '',
+  ];
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(...NAVY);
+  let fx = marginX;
+  cols.forEach((col, cIdx) => {
+    const val = totalsRow[cIdx];
+    if (val) {
+      const textX =
+        col.align === 'right'
+          ? fx + col.width - 5
+          : col.align === 'center'
+            ? fx + col.width / 2
+            : fx + 5;
+      doc.text(val, textX, y + 15, { align: col.align });
+    }
+    fx += col.width;
+  });
+
+  // Footer page stamp on every page
+  const pageCount = doc.getNumberOfPages();
+  for (let p = 1; p <= pageCount; p++) {
+    doc.setPage(p);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(...SLATE_500);
+    doc.text(
+      `Coimbatore Chess Centre · coimbatorechesscentre.com · Coach Payroll (${params.monthLabel})`,
+      marginX,
+      pageH - 18,
+    );
+    doc.text(`Page ${p} of ${pageCount}`, pageW - marginX, pageH - 18, { align: 'right' });
+  }
+
+  const safeMonthFile = params.monthLabel.trim().replace(/\s+/g, '-');
+  const fileName = `CCC-Coach-Payroll-${safeMonthFile}.pdf`;
+  doc.save(fileName);
+  return fileName;
+}

@@ -8,6 +8,7 @@ import {
   Check,
   CheckCircle2,
   ClipboardList,
+  Download,
   IndianRupee,
   Lock,
   Pencil,
@@ -33,7 +34,11 @@ import {
   formatDate,
   formatTime12Hour,
 } from '../lib/format';
-import type { AttendanceLog, AttendanceStatus } from '../types/database';
+import { downloadCoachPayrollPdf } from '../lib/pdfReports';
+import { supabase } from '../lib/supabase';
+import type { AttendanceLog, AttendanceStatus, Coach, CoachPayout } from '../types/database';
+
+const DEMO_PAYOUTS_KEY = 'ccc_demo_coach_payouts_v1';
 
 type SheetStatus = 'present' | 'absent_unexcused' | 'rescheduled' | 'holiday';
 
@@ -80,6 +85,7 @@ export function AttendancePage() {
     updateAttendanceLog,
     updateAttendanceCoachFee,
     deleteAttendanceLog,
+    isLiveMode,
   } = useAcademyData();
 
   const isAdmin = user?.role === 'master_admin';
@@ -114,6 +120,19 @@ export function AttendancePage() {
   const [savingFeeId, setSavingFeeId] = useState<string | null>(null);
   const [savedFeeId, setSavedFeeId] = useState<string | null>(null);
   const [payrollMonth, setPayrollMonth] = useState(todayStr.slice(0, 7));
+  const [coachPayouts, setCoachPayouts] = useState<CoachPayout[]>([]);
+  const [payoutsError, setPayoutsError] = useState<string | null>(null);
+  const [editingPayoutRow, setEditingPayoutRow] = useState<{
+    coach: Coach;
+    estPayout: number;
+  } | null>(null);
+  const [payoutAmountDraft, setPayoutAmountDraft] = useState('0');
+  const [payoutDateDraft, setPayoutDateDraft] = useState(todayStr);
+  const [payoutModeDraft, setPayoutModeDraft] = useState('UPI');
+  const [payoutRefDraft, setPayoutRefDraft] = useState('');
+  const [payoutNotesDraft, setPayoutNotesDraft] = useState('');
+  const [savingPayout, setSavingPayout] = useState(false);
+  const [payoutModalError, setPayoutModalError] = useState<string | null>(null);
   const [savingSheet, setSavingSheet] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [errorToast, setErrorToast] = useState<string | null>(null);
@@ -502,6 +521,60 @@ export function AttendancePage() {
     [visibleLogs],
   );
 
+  // Load monthly coach payouts (Supabase Live or Demo Mode localStorage)
+  useEffect(() => {
+    if (!canLog) return;
+    let active = true;
+
+    const loadPayouts = async () => {
+      if (!isLiveMode || !supabase) {
+        try {
+          const raw = window.localStorage.getItem(DEMO_PAYOUTS_KEY);
+          const all = raw ? (JSON.parse(raw) as CoachPayout[]) : [];
+          if (active) {
+            setCoachPayouts(all.filter((p) => p.month === payrollMonth));
+            setPayoutsError(null);
+          }
+        } catch {
+          if (active) setCoachPayouts([]);
+        }
+        return;
+      }
+
+      const { data, error } = await supabase
+        .from('coach_payouts')
+        .select('*')
+        .eq('month', payrollMonth);
+
+      if (!active) return;
+      if (error) {
+        setPayoutsError(error.message);
+        setCoachPayouts([]);
+        return;
+      }
+      setPayoutsError(null);
+      setCoachPayouts(
+        ((data ?? []) as CoachPayout[]).map((p) => ({
+          ...p,
+          amount_paid: Number(p.amount_paid ?? 0),
+        })),
+      );
+    };
+
+    void loadPayouts();
+    return () => {
+      active = false;
+    };
+  }, [canLog, isLiveMode, payrollMonth, user?.id]);
+
+  const payoutByCoachId = useMemo(() => {
+    const map = new Map<string, CoachPayout>();
+    for (const p of coachPayouts) {
+      map.set(p.coach_id, p);
+    }
+    return map;
+  }, [coachPayouts]);
+
   const payrollSummary = useMemo(() => {
     const targetCoaches = isAdmin
       ? coaches
@@ -523,6 +596,9 @@ export function AttendancePage() {
             : hasFixedRate
               ? `${calc.present} × ${formatCurrency(rate, c.currency)}`
               : 'No class fees logged yet';
+      const payoutRecord = payoutByCoachId.get(c.id) ?? null;
+      const paidOut = Math.max(0, Number(payoutRecord?.amount_paid ?? 0));
+      const pendingPayout = Math.max(0, Math.round((calc.totalEarned - paidOut) * 100) / 100);
       return {
         coach: c,
         present: calc.present,
@@ -533,11 +609,168 @@ export function AttendancePage() {
         pricedSessions: calc.pricedPresentSessions,
         estPayout: calc.totalEarned,
         payoutSource,
-        paidOut: calc.paidOut,
-        pendingPayout: calc.pendingPayout,
+        payoutRecord,
+        paidOut,
+        pendingPayout,
       };
     });
-  }, [coaches, attendance, payrollMonth, isAdmin, coachId]);
+  }, [coaches, attendance, payrollMonth, isAdmin, coachId, payoutByCoachId]);
+
+  const payrollTotals = useMemo(() => {
+    return payrollSummary.reduce(
+      (acc, r) => ({
+        present: acc.present + r.present,
+        absent: acc.absent + r.absent,
+        rescheduled: acc.rescheduled + r.rescheduled,
+        holiday: acc.holiday + r.holiday,
+        earned: Math.round((acc.earned + r.estPayout) * 100) / 100,
+        paid: Math.round((acc.paid + r.paidOut) * 100) / 100,
+        pending: Math.round((acc.pending + r.pendingPayout) * 100) / 100,
+      }),
+      { present: 0, absent: 0, rescheduled: 0, holiday: 0, earned: 0, paid: 0, pending: 0 },
+    );
+  }, [payrollSummary]);
+
+  const openPayoutModal = (row: (typeof payrollSummary)[number]) => {
+    if (!isAdmin) return;
+    const existing = row.payoutRecord;
+    const existingModeRaw = existing?.payment_mode ?? 'UPI';
+    const [modePart, ...refParts] = existingModeRaw.split(' · ');
+    const knownModes = ['UPI', 'Bank Transfer', 'Cash', 'Other'];
+    setEditingPayoutRow({ coach: row.coach, estPayout: row.estPayout });
+    setPayoutAmountDraft(String(existing ? Number(existing.amount_paid ?? 0) : 0));
+    setPayoutDateDraft(existing?.paid_date || todayStr);
+    setPayoutModeDraft(knownModes.includes(modePart) ? modePart : 'Other');
+    setPayoutRefDraft(
+      knownModes.includes(modePart) ? refParts.join(' · ') : existingModeRaw,
+    );
+    setPayoutNotesDraft(existing?.notes ?? '');
+    setPayoutModalError(null);
+  };
+
+  const handleSaveCoachPayout = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingPayoutRow || !isAdmin) return;
+    const amountPaid = Math.round(Math.max(0, Number(payoutAmountDraft) || 0) * 100) / 100;
+    const combinedMode = payoutRefDraft.trim()
+      ? `${payoutModeDraft} · ${payoutRefDraft.trim()}`
+      : payoutModeDraft;
+    const paidDate = payoutDateDraft.trim() || null;
+    const notes = payoutNotesDraft.trim() || null;
+    const now = new Date().toISOString();
+
+    setSavingPayout(true);
+    setPayoutModalError(null);
+
+    if (!isLiveMode || !supabase) {
+      try {
+        const raw = window.localStorage.getItem(DEMO_PAYOUTS_KEY);
+        const all = raw ? (JSON.parse(raw) as CoachPayout[]) : [];
+        const record: CoachPayout = {
+          id: `payout-demo-${editingPayoutRow.coach.id}-${payrollMonth}`,
+          coach_id: editingPayoutRow.coach.id,
+          month: payrollMonth,
+          amount_paid: amountPaid,
+          paid_date: paidDate,
+          payment_mode: combinedMode,
+          notes,
+          updated_by: user?.id ?? null,
+          updated_at: now,
+        };
+        const nextAll = [
+          ...all.filter(
+            (p) => !(p.coach_id === editingPayoutRow.coach.id && p.month === payrollMonth),
+          ),
+          record,
+        ];
+        window.localStorage.setItem(DEMO_PAYOUTS_KEY, JSON.stringify(nextAll));
+        setCoachPayouts(nextAll.filter((p) => p.month === payrollMonth));
+        setEditingPayoutRow(null);
+        setToast(`Saved payout of ${formatCurrency(amountPaid, editingPayoutRow.coach.currency)} for ${editingPayoutRow.coach.name}.`);
+        setTimeout(() => setToast(null), 4000);
+      } catch (err) {
+        setPayoutModalError(err instanceof Error ? err.message : 'Failed to save payout locally.');
+      } finally {
+        setSavingPayout(false);
+      }
+      return;
+    }
+
+    const { data, error } = await supabase
+      .from('coach_payouts')
+      .upsert(
+        {
+          coach_id: editingPayoutRow.coach.id,
+          month: payrollMonth,
+          amount_paid: amountPaid,
+          paid_date: paidDate,
+          payment_mode: combinedMode,
+          notes,
+          updated_by: user?.id ?? null,
+          updated_at: now,
+        },
+        { onConflict: 'coach_id,month' },
+      )
+      .select('*')
+      .single();
+
+    setSavingPayout(false);
+    if (error) {
+      setPayoutModalError(error.message);
+      return;
+    }
+
+    const saved = {
+      ...(data as CoachPayout),
+      amount_paid: Number((data as CoachPayout).amount_paid ?? 0),
+    };
+    setCoachPayouts((prev) => {
+      const idx = prev.findIndex((p) => p.coach_id === saved.coach_id && p.month === saved.month);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = saved;
+        return copy;
+      }
+      return [...prev, saved];
+    });
+    setPayoutsError(null);
+    setEditingPayoutRow(null);
+    setToast(
+      `Updated payout for ${editingPayoutRow.coach.name} (${payrollMonthLabel}): ${formatCurrency(amountPaid, editingPayoutRow.coach.currency)}.`,
+    );
+    setTimeout(() => setToast(null), 4000);
+  };
+
+  const handleExportPayrollPdf = () => {
+    const fileName = downloadCoachPayrollPdf({
+      monthLabel: payrollMonthLabel,
+      rows: payrollSummary.map((row) => {
+        const rateText =
+          row.coach.hourly_or_monthly_rate === null
+            ? 'Varies by class'
+            : `${row.coach.hourly_or_monthly_rate}${row.coach.rate_type === 'hourly' ? '/sess' : '/mo'}`;
+        const noteParts: string[] = [];
+        if (row.payoutRecord?.paid_date) noteParts.push(formatDate(row.payoutRecord.paid_date));
+        if (row.payoutRecord?.payment_mode) noteParts.push(row.payoutRecord.payment_mode);
+        if (row.payoutRecord?.notes) noteParts.push(row.payoutRecord.notes);
+        return {
+          coachName: `${row.coach.title ? row.coach.title + ' ' : ''}${row.coach.name}`,
+          status: row.coach.active ? 'Active' : 'Inactive',
+          rateModel: `${rateText} (${row.payoutSource})`,
+          present: row.present,
+          absent: row.absent,
+          rescheduled: row.rescheduled,
+          holiday: row.holiday,
+          earned: row.estPayout,
+          paid: row.paidOut,
+          pending: row.pendingPayout,
+          paidDateAndNotes: noteParts.join(' · ') || '—',
+        };
+      }),
+    });
+    setToast(`Exported ${fileName}`);
+    setTimeout(() => setToast(null), 4000);
+  };
 
   const payrollMonthLabel = useMemo(() => {
     const [y, m] = payrollMonth.split('-').map(Number);
@@ -1587,13 +1820,75 @@ export function AttendancePage() {
                 ? `Your personal earnings & class summary for ${payrollMonthLabel} (only visible to you and academy admins).`
                 : 'Aggregated from attendance logs for monthly coach payout & retainer verification.'}
             </p>
-            <input
-              type="month"
-              value={payrollMonth}
-              onChange={(e) => setPayrollMonth(e.target.value)}
-              className="input-field w-auto text-xs"
-            />
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="month"
+                value={payrollMonth}
+                onChange={(e) => setPayrollMonth(e.target.value)}
+                className="input-field w-auto text-xs"
+              />
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={handleExportPayrollPdf}
+                  disabled={payrollSummary.length === 0}
+                  className="btn-primary py-2 text-xs"
+                >
+                  <Download className="h-3.5 w-3.5 text-gold-400" />
+                  Export PDF
+                </button>
+              )}
+            </div>
           </div>
+
+          {isAdmin && payoutsError && (
+            <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+              <span>
+                Could not load <code>public.coach_payouts</code>: {payoutsError}. Run{' '}
+                <code>supabase/coach_payouts.sql</code> in the Supabase SQL Editor to enable saving
+                coach payments.
+              </span>
+            </div>
+          )}
+
+          {isAdmin && (
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="card p-4 border-l-4 border-l-gold-500">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Total Earned ({payrollMonthLabel})
+                </p>
+                <p className="mt-1 text-2xl font-bold text-gold-700 tabular-nums">
+                  {formatCurrency(payrollTotals.earned, 'INR')}
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  {payrollTotals.present} present session{payrollTotals.present === 1 ? '' : 's'}
+                </p>
+              </div>
+              <div className="card p-4 border-l-4 border-l-emerald-500">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Total Paid ({payrollMonthLabel})
+                </p>
+                <p className="mt-1 text-2xl font-bold text-emerald-700 tabular-nums">
+                  {formatCurrency(payrollTotals.paid, 'INR')}
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  Recorded payouts for selected month
+                </p>
+              </div>
+              <div className="card p-4 border-l-4 border-l-navy-900">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Total Pending ({payrollMonthLabel})
+                </p>
+                <p className="mt-1 text-2xl font-bold text-navy-900 tabular-nums">
+                  {formatCurrency(payrollTotals.pending, 'INR')}
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  Remaining balance to disburse
+                </p>
+              </div>
+            </div>
+          )}
 
           {isCoach && payrollSummary[0] && (
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -1708,13 +2003,60 @@ export function AttendancePage() {
                           <div className="font-semibold text-navy-900">
                             {formatCurrency(row.pendingPayout, row.coach.currency)}
                           </div>
-                          <div className="text-[10px] text-emerald-700">
+                          <div className="text-[10px] text-emerald-700 font-medium">
                             Paid: {formatCurrency(row.paidOut, row.coach.currency)}
                           </div>
+                          {row.payoutRecord?.paid_date && (
+                            <div className="text-[10px] text-slate-400">
+                              {formatDate(row.payoutRecord.paid_date)}
+                              {row.payoutRecord.payment_mode ? ` · ${row.payoutRecord.payment_mode}` : ''}
+                            </div>
+                          )}
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => openPayoutModal(row)}
+                              className="mt-1.5 inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-navy-800 shadow-sm transition-colors hover:border-gold-400 hover:bg-gold-50"
+                            >
+                              <Pencil className="h-3 w-3 text-gold-600" />
+                              Update Paid
+                            </button>
+                          )}
                         </td>
                       </tr>
                     ))}
                   </tbody>
+                  {payrollSummary.length > 0 && (
+                    <tfoot className="border-t-2 border-slate-200 bg-slate-50 text-xs font-bold text-navy-900">
+                      <tr>
+                        <td className="px-5 py-3" colSpan={2}>
+                          Total ({payrollSummary.length}{' '}
+                          {payrollSummary.length === 1 ? 'coach' : 'coaches'})
+                        </td>
+                        <td className="px-4 py-3 text-center text-emerald-700">
+                          {payrollTotals.present}
+                        </td>
+                        <td className="px-4 py-3 text-center text-slate-600">
+                          {payrollTotals.absent}
+                        </td>
+                        <td className="px-4 py-3 text-center text-slate-600">
+                          {payrollTotals.rescheduled}
+                        </td>
+                        <td className="px-4 py-3 text-center text-slate-600">
+                          {payrollTotals.holiday}
+                        </td>
+                        <td className="px-4 py-3 text-right text-gold-700 tabular-nums whitespace-nowrap">
+                          {formatCurrency(payrollTotals.earned, 'INR')}
+                        </td>
+                        <td className="px-5 py-3 text-right tabular-nums whitespace-nowrap">
+                          <div>{formatCurrency(payrollTotals.pending, 'INR')}</div>
+                          <div className="text-[10px] font-semibold text-emerald-700">
+                            Paid: {formatCurrency(payrollTotals.paid, 'INR')}
+                          </div>
+                        </td>
+                      </tr>
+                    </tfoot>
+                  )}
                 </table>
               </div>
             </div>
@@ -1967,6 +2309,145 @@ export function AttendancePage() {
             </div>
           </div>
         )}
+      </Modal>
+
+      {/* Master Admin Update Coach Payout Modal */}
+      <Modal
+        open={isAdmin && Boolean(editingPayoutRow)}
+        onClose={() => {
+          if (!savingPayout) {
+            setEditingPayoutRow(null);
+            setPayoutModalError(null);
+          }
+        }}
+        title="Update Coach Payout"
+        subtitle={
+          editingPayoutRow
+            ? `${editingPayoutRow.coach.title ? editingPayoutRow.coach.title + ' ' : ''}${editingPayoutRow.coach.name} · ${payrollMonthLabel}`
+            : ''
+        }
+      >
+        {isAdmin && editingPayoutRow && (() => {
+          const draftPaid = Math.max(0, Number(payoutAmountDraft) || 0);
+          const draftPending = Math.max(
+            0,
+            Math.round((editingPayoutRow.estPayout - draftPaid) * 100) / 100,
+          );
+          return (
+            <form onSubmit={(e) => void handleSaveCoachPayout(e)} className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gold-200 bg-gold-50 p-3.5 text-xs">
+                <div>
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gold-800">
+                    Earned This Month
+                  </p>
+                  <p className="text-lg font-bold text-navy-900 tabular-nums">
+                    {formatCurrency(editingPayoutRow.estPayout, editingPayoutRow.coach.currency)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPayoutAmountDraft(String(Math.max(0, editingPayoutRow.estPayout)))
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Mark Full Earned Paid
+                </button>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="label-text">Amount Paid (₹) *</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    required
+                    value={payoutAmountDraft}
+                    onChange={(e) => setPayoutAmountDraft(e.target.value)}
+                    className="input-field font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="label-text">Payment Date</label>
+                  <input
+                    type="date"
+                    value={payoutDateDraft}
+                    onChange={(e) => setPayoutDateDraft(e.target.value)}
+                    className="input-field"
+                  />
+                </div>
+                <div>
+                  <label className="label-text">Payment Mode</label>
+                  <select
+                    value={payoutModeDraft}
+                    onChange={(e) => setPayoutModeDraft(e.target.value)}
+                    className="input-field"
+                  >
+                    <option value="UPI">UPI</option>
+                    <option value="Bank Transfer">Bank Transfer</option>
+                    <option value="Cash">Cash</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="label-text">Transaction Ref (Optional)</label>
+                  <input
+                    type="text"
+                    value={payoutRefDraft}
+                    onChange={(e) => setPayoutRefDraft(e.target.value)}
+                    placeholder="e.g. UTR / UPI ref"
+                    className="input-field"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="label-text">Notes (Optional)</label>
+                <textarea
+                  rows={2}
+                  value={payoutNotesDraft}
+                  onChange={(e) => setPayoutNotesDraft(e.target.value)}
+                  placeholder="Optional payout note…"
+                  className="input-field"
+                />
+              </div>
+
+              <div className="flex items-center justify-between rounded-lg bg-slate-50 px-3.5 py-2.5 text-xs border border-slate-200">
+                <span className="text-slate-600">Updated Pending Payout</span>
+                <span className="font-bold text-navy-900 tabular-nums">
+                  {formatCurrency(draftPending, editingPayoutRow.coach.currency)}
+                </span>
+              </div>
+
+              {payoutModalError && (
+                <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                  <span>{payoutModalError}</span>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2.5 border-t border-slate-100 pt-3">
+                <button
+                  type="button"
+                  disabled={savingPayout}
+                  onClick={() => {
+                    setEditingPayoutRow(null);
+                    setPayoutModalError(null);
+                  }}
+                  className="btn-secondary"
+                >
+                  Cancel
+                </button>
+                <button type="submit" disabled={savingPayout} className="btn-gold">
+                  <Save className="h-4 w-4" />
+                  {savingPayout ? 'Saving…' : 'Save Payout'}
+                </button>
+              </div>
+            </form>
+          );
+        })()}
       </Modal>
 
       <ImportAttendanceCsvModal
